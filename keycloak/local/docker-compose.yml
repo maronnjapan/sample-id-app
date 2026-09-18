@@ -1,0 +1,49 @@
+# Keycloak をローカルで動かすための構成 (Keycloak + PostgreSQL)
+#
+#   起動:   ./setup.sh  (または docker compose up -d)
+#   停止:   docker compose down        (DB のデータは残る)
+#   初期化: docker compose down -v     (DB のデータも消す)
+name: keycloak
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: keycloak
+      POSTGRES_USER: keycloak
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-keycloak}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U keycloak -d keycloak"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.7.4
+    # start-dev      : 開発モード (HTTP 有効、ホスト名チェック無効)
+    # --import-realm : 起動時に /opt/keycloak/data/import 配下の realm JSON を取り込む
+    command: start-dev --import-realm
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # 初回起動時に作られる管理者ユーザー
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
+      # DB 接続
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${DB_PASSWORD:-keycloak}
+      # 管理ポート (9000) でヘルスチェック API を有効にする
+      KC_HEALTH_ENABLED: "true"
+    ports:
+      - "8080:8080" # HTTP
+      - "9000:9000" # 管理用 (/health/ready など)
+    volumes:
+      - ./realm:/opt/keycloak/data/import:ro
+
+volumes:
+  postgres-data:

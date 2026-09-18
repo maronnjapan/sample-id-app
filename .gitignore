@@ -56,3 +56,12 @@ dist
 /proxy-oauth-token-request
 
 .wrangler
+# terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+terraform.tfvars
+
+# setup で生成されるファイル (証明書・鍵など)
+athenz/local/generated/
+keycloak/cloud/certs/

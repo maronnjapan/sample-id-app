@@ -1,0 +1,8 @@
+[
+    {
+        "is_human": 1,
+        "login": "admin",
+        "gecos": "Athenz Admin",
+        "enabled_status": 1
+    }
+]

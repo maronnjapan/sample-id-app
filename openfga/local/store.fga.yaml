@@ -1,0 +1,75 @@
+# OpenFGA のストア定義 (認可モデル + 関係タプル + テスト)
+#
+#   取り込み: docker compose run --rm fga store import --file store.fga.yaml
+#   テスト:   docker compose run --rm fga model test --tests store.fga.yaml
+#
+# 題材: ドキュメントの閲覧・編集権限
+#   - owner は editor でもあり viewer でもある
+#   - organization のメンバー全員に viewer を付けられる
+name: sample-store
+
+model: |
+  model
+    schema 1.1
+
+  type user
+
+  type organization
+    relations
+      define member: [user]
+
+  type document
+    relations
+      define owner: [user]
+      define editor: [user] or owner
+      define viewer: [user, organization#member] or editor
+
+tuples:
+  # alice は document:roadmap の owner
+  - user: user:alice
+    relation: owner
+    object: document:roadmap
+  # bob は document:roadmap の editor
+  - user: user:bob
+    relation: editor
+    object: document:roadmap
+  # carol は organization:acme のメンバー
+  - user: user:carol
+    relation: member
+    object: organization:acme
+  # organization:acme のメンバーは document:roadmap を閲覧できる
+  - user: organization:acme#member
+    relation: viewer
+    object: document:roadmap
+
+tests:
+  - name: document-roadmap
+    description: 各ユーザーが document:roadmap に対して持つ権限
+    check:
+      - user: user:alice
+        object: document:roadmap
+        assertions:
+          owner: true
+          editor: true
+          viewer: true
+      - user: user:bob
+        object: document:roadmap
+        assertions:
+          owner: false
+          editor: true
+          viewer: true
+      - user: user:carol
+        object: document:roadmap
+        assertions:
+          editor: false
+          viewer: true
+      - user: user:dave
+        object: document:roadmap
+        assertions:
+          viewer: false
+    list_objects:
+      - user: user:carol
+        type: document
+        assertions:
+          viewer:
+            - document:roadmap

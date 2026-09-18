@@ -1,0 +1,147 @@
+# Athenz をローカルで動かすための構成
+#   ZMS (ドメイン/ロール/ポリシーの管理サーバー) + ZTS (トークン発行サーバー) + UI と、それぞれの MariaDB
+#
+#   起動:   ./setup.sh   (証明書の作成 → ZMS 起動 → ZMS へのサービス登録 → ZTS/UI 起動 まで行う)
+#   停止:   docker compose down          (DB のデータは残る)
+#   初期化: docker compose down -v && rm -rf generated
+#
+# 検証用の割り切り:
+#   - 証明書はすべて自己署名 (scripts/generate-certs.sh が generated/ 配下に作る)
+#   - サーバーは root で起動する (マウントした鍵ファイルの権限を気にしなくて済むようにするため)
+name: athenz
+
+services:
+  # ============================================
+  # ZMS: ドメイン / ロール / ポリシーを管理するサーバー
+  # ============================================
+  athenz-zms-db:
+    image: athenz/athenz-zms-db:1.12.47 # MariaDB + zms_server スキーマ入り
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASS:-mariadb}
+      MYSQL_DATABASE: zms_server
+      MYSQL_USER: zms_admin
+      MYSQL_PASSWORD: ${DB_ADMIN_PASS:-mariadbmariadb}
+    volumes:
+      - zms-db-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  athenz-zms-server:
+    image: athenz/athenz-zms-server:1.12.47
+    user: root
+    depends_on:
+      athenz-zms-db:
+        condition: service_healthy
+    environment:
+      ZMS_DB_ADMIN_PASS: ${DB_ADMIN_PASS:-mariadbmariadb}
+      ZMS_RODB_ADMIN_PASS: ${DB_ADMIN_PASS:-mariadbmariadb}
+      ZMS_KEYSTORE_PASS: ${KEYSTORE_PASS:-athenz}
+      ZMS_TRUSTSTORE_PASS: ${KEYSTORE_PASS:-athenz}
+    ports:
+      - "4443:4443" # HTTPS
+    volumes:
+      - ./zms/conf:/opt/athenz/zms/conf/zms_server:ro
+      - ./generated/zms/certs:/opt/athenz/zms/var/certs:ro
+      - ./generated/zms/keys:/opt/athenz/zms/var/keys:ro
+    healthcheck: # HTTPS のポートが開いたら起動完了とみなす
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/4443'"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+
+  # ============================================
+  # ZTS: ロールトークン / アクセストークン / 証明書を発行するサーバー
+  # ============================================
+  athenz-zts-db:
+    image: athenz/athenz-zts-db:1.12.47 # MariaDB + zts_store スキーマ入り
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASS:-mariadb}
+      MYSQL_DATABASE: zts_store
+      MYSQL_USER: zts_admin
+      MYSQL_PASSWORD: ${DB_ADMIN_PASS:-mariadbmariadb}
+    volumes:
+      - zts-db-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  athenz-zts-server:
+    image: athenz/athenz-zts-server:1.12.47
+    user: root
+    depends_on:
+      athenz-zts-db:
+        condition: service_healthy
+      athenz-zms-server:
+        condition: service_healthy
+    environment:
+      ZTS_DB_ADMIN_PASS: ${DB_ADMIN_PASS:-mariadbmariadb}
+      ZTS_KEYSTORE_PASS: ${KEYSTORE_PASS:-athenz}
+      ZTS_TRUSTSTORE_PASS: ${KEYSTORE_PASS:-athenz}
+      ZTS_SIGNER_KEYSTORE_PASS: ${KEYSTORE_PASS:-athenz}
+      ZTS_SIGNER_TRUSTSTORE_PASS: ${KEYSTORE_PASS:-athenz}
+      ZMS_CLIENT_KEYSTORE_PASS: ${KEYSTORE_PASS:-athenz}
+      ZMS_CLIENT_TRUSTSTORE_PASS: ${KEYSTORE_PASS:-athenz}
+    ports:
+      - "8443:8443" # HTTPS
+    volumes:
+      - ./zts/conf:/opt/athenz/zts/conf/zts_server:ro
+      - ./generated/athenz.conf:/opt/athenz/zts/conf/zts_server/athenz.conf:ro
+      - ./generated/zts/certs:/opt/athenz/zts/var/certs:ro
+      - ./generated/zts/keys:/opt/athenz/zts/var/keys:ro
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8443'"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+
+  # ============================================
+  # UI: ブラウザから ZMS を操作する画面
+  # ============================================
+  athenz-ui:
+    image: athenz/athenz-ui:1.12.47
+    user: root
+    depends_on:
+      athenz-zms-server:
+        condition: service_healthy
+    environment:
+      PORT: "443"
+      UI_CONF_PATH: /opt/athenz/ui/conf/ui_server
+      # UI サーバー (Node.js) から ZMS / ZTS へ接続する URL
+      ZMS_SERVER_URL: https://athenz-zms-server:4443/zms/v1/
+      ZTS_LOGIN_URL: https://athenz-zts-server:8443/zts/v1/
+      # ブラウザから ZMS へ直接アクセスする URL (ログイン時にユーザートークンを取りに行く)
+      # クラウドでは .env の ATHENZ_PUBLIC_HOST にパブリック IP を入れる
+      ZMS_LOGIN_URL: https://${ATHENZ_PUBLIC_HOST:-localhost}:4443/zms/v1/
+      ZMS_CONNECT_SRC_URL: https://${ATHENZ_PUBLIC_HOST:-localhost}:4443
+      NODE_TLS_REJECT_UNAUTHORIZED: "0" # 自己署名証明書の ZMS / ZTS に接続できるようにする
+      DEBUG: "AthenzUI:*"
+    ports:
+      - "443:443" # HTTPS
+    volumes:
+      - ./ui/users_data.json:/opt/athenz/ui/conf/ui_server/users_data.json:ro
+      - ./ui/extended-config.js:/opt/athenz/ui/src/config/extended-config.js:ro
+      - ./generated/athenz.conf:/opt/athenz/ui/conf/ui_server/athenz.conf:ro
+      - ./generated/ui/keys:/opt/athenz/ui/keys:ro
+
+  # ============================================
+  # セットアップ用ツール (openssl / keytool / curl / jq / zms-cli 入り)
+  # docker compose run --rm cli <コマンド> で使う。docker compose up では起動しない
+  # ============================================
+  cli:
+    image: athenz/athenz-setup-env:1.12.47
+    profiles: ["cli"]
+    working_dir: /work
+    environment:
+      ATHENZ_PUBLIC_HOST: ${ATHENZ_PUBLIC_HOST:-}
+      KEYSTORE_PASS: ${KEYSTORE_PASS:-athenz}
+    volumes:
+      - ./:/work
+
+volumes:
+  zms-db-data:
+  zts-db-data:

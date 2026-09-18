@@ -1,0 +1,4 @@
+# terraform.tfvars にコピーして値を埋める
+aws_profile    = "default"
+allowed_cidr   = "203.0.113.10/32" # 自分のグローバル IP (curl -s https://checkip.amazonaws.com で確認できる)
+admin_password = "change-me"

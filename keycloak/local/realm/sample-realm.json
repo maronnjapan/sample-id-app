@@ -1,0 +1,37 @@
+{
+  "realm": "sample",
+  "enabled": true,
+  "displayName": "Sample Realm",
+  "registrationAllowed": false,
+  "users": [
+    {
+      "username": "testuser",
+      "enabled": true,
+      "email": "testuser@example.com",
+      "emailVerified": true,
+      "firstName": "Test",
+      "lastName": "User",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "password",
+          "temporary": false
+        }
+      ]
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "sample-app",
+      "name": "Sample App (public client)",
+      "description": "検証用のパブリッククライアント。リダイレクト先は何でも許可している",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": true,
+      "redirectUris": ["*"],
+      "webOrigins": ["*"]
+    }
+  ]
+}

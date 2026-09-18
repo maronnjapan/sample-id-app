@@ -1,0 +1,71 @@
+# OpenFGA をローカルで動かすための構成 (OpenFGA + PostgreSQL)
+#
+#   起動:   ./setup.sh  (または docker compose up -d)
+#   停止:   docker compose down        (DB のデータは残る)
+#   初期化: docker compose down -v     (DB のデータも消す)
+#   CLI:    docker compose run --rm fga <サブコマンド>   (例: docker compose run --rm fga store list)
+name: openfga
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: openfga
+      POSTGRES_USER: openfga
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-openfga}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U openfga -d openfga"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  # DB スキーマを作成する (1 回実行して終了する)
+  migrate:
+    image: openfga/openfga:v1.20.0
+    command: migrate
+    environment:
+      OPENFGA_DATASTORE_ENGINE: postgres
+      OPENFGA_DATASTORE_URI: postgres://openfga:${DB_PASSWORD:-openfga}@postgres:5432/openfga?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  openfga:
+    image: openfga/openfga:v1.20.0
+    command: run
+    environment:
+      OPENFGA_DATASTORE_ENGINE: postgres
+      OPENFGA_DATASTORE_URI: postgres://openfga:${DB_PASSWORD:-openfga}@postgres:5432/openfga?sslmode=disable
+      # 認証方式。ローカルは none、クラウドでは preshared (事前共有キー) にする
+      OPENFGA_AUTHN_METHOD: ${OPENFGA_AUTHN_METHOD:-none}
+      OPENFGA_AUTHN_PRESHARED_KEYS: ${OPENFGA_PRESHARED_KEY:-}
+      # Playground (ブラウザ UI) は認証が none のときだけ使える
+      OPENFGA_PLAYGROUND_ENABLED: ${OPENFGA_PLAYGROUND_ENABLED:-true}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - "8080:8080" # HTTP API
+      - "8081:8081" # gRPC API
+      - "3000:3000" # Playground
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/grpc_health_probe", "-addr=openfga:8081"]
+      interval: 5s
+      timeout: 30s
+      retries: 3
+
+  # OpenFGA CLI (fga コマンド)。docker compose run --rm fga ... で使う
+  fga:
+    image: openfga/cli:v0.7.20
+    profiles: ["cli"] # docker compose up では起動しない
+    environment:
+      FGA_API_URL: http://openfga:8080
+      FGA_API_TOKEN: ${OPENFGA_PRESHARED_KEY:-}
+    working_dir: /work
+    volumes:
+      - ./:/work:ro
+
+volumes:
+  postgres-data:

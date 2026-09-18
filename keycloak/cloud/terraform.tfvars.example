@@ -1,4 +1,9 @@
 # terraform.tfvars にコピーして値を埋める
 aws_profile    = "default"
-allowed_cidr   = "203.0.113.10/32" # 自分のグローバル IP (curl -s https://checkip.amazonaws.com で確認できる)
-admin_password = "change-me"
+domain_name    = "auth.example.com"      # Route53 で管理しているドメインのホスト名
+hosted_zone_id = "Z0123456789ABCDEFGHIJ" # そのホストゾーンの ID
+
+# 冗長化するときは数字を変える
+# app_count   = 2
+# db_multi_az = true
+# db_protect  = true

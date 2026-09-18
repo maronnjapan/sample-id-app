@@ -8,11 +8,10 @@ keycloak/
 │   ├── docker-compose.yml         # Keycloak + PostgreSQL
 │   ├── realm/sample-realm.json    # 起動時に取り込まれるサンプル realm
 │   └── setup.sh                   # 起動して使えるようになるまで待つ
-└── cloud/
-    ├── main.tf / variables.tf / outputs.tf   # EC2 + セキュリティグループ (Terraform)
-    ├── terraform.tfvars.example
-    ├── bootstrap.sh               # EC2 上で Docker を入れて compose を起動する
-    └── docker-compose.https.yml   # EC2 用に自己署名証明書で HTTPS を有効にする上書き設定
+└── cloud/                         # AWS (ECS Fargate + RDS + ALB) の Terraform
+    ├── main.tf / network.tf / database.tf / loadbalancer.tf / ecs.tf / secrets.tf
+    ├── variables.tf / outputs.tf
+    └── terraform.tfvars.example
 ```
 
 ## ローカルで試す
@@ -53,37 +52,59 @@ DB_PASSWORD=xxxx
 
 ## AWS にデプロイする
 
-前提: Terraform 1.5 以上、AWS CLI (認証済みプロファイル)
+本番でも使える最小構成です。台数は変数で増やせますが、既定では各 1 台で動かします。
+
+```
+ブラウザ → Route53 → ALB (HTTPS / ACM 証明書) → ECS Fargate (Keycloak) → RDS (PostgreSQL)
+```
+
+前提: Terraform 1.5 以上、AWS CLI (認証済みプロファイル)、Route53 で管理しているドメイン
 
 ```bash
 cd keycloak/cloud
-cp terraform.tfvars.example terraform.tfvars   # allowed_cidr と admin_password を埋める
+cp terraform.tfvars.example terraform.tfvars   # domain_name と hosted_zone_id を埋める
 terraform init
 terraform apply
 ```
 
-作られるもの:
+作られるもの (ファイルごとに分けています):
 
-- EC2 (Ubuntu 24.04, デフォルト `t3.small`) 1 台。デフォルト VPC に配置
-- セキュリティグループ (`allowed_cidr` から 8443/tcp のみ許可)
-- SSM Session Manager 用の IAM ロール (SSH 鍵なしでログインできる)
+| ファイル | 内容 |
+| --- | --- |
+| `network.tf` | VPC (2 AZ)、パブリック / プライベートサブネット、セキュリティグループ |
+| `database.tf` | RDS PostgreSQL 17 (暗号化、7 日分のバックアップ)。パスワードは RDS が生成して Secrets Manager に保存 |
+| `loadbalancer.tf` | ACM 証明書 (DNS 検証)、ALB (HTTPS 終端、HTTP はリダイレクト)、Route53 の A レコード |
+| `ecs.tf` | ECS クラスター、タスク定義 (本番モードの `start`)、サービス、IAM ロール、CloudWatch Logs |
+| `secrets.tf` | 管理者パスワードを生成して Parameter Store に保存 |
 
-EC2 は起動時にこのリポジトリを clone し、`cloud/bootstrap.sh` で Docker のインストールと `docker compose up` を行います。
-`terraform apply` 完了後、5 分ほど待ってから出力された `keycloak_url` (`https://<IP>:8443/`) を開いてください。
-自己署名証明書なのでブラウザの警告が出ます。管理者は `admin` / `admin_password` に設定した値です。
-
-進捗を見たい場合は出力された `ssm_session_command` でログインして確認できます。
+`terraform apply` 完了後 5 分ほどで `https://<domain_name>/admin/` が開けます。
+管理者は `admin`、パスワードは出力された `admin_password_command` で取り出します。
 
 ```bash
-sudo tail -f /var/log/cloud-init-output.log
-sudo docker ps
+terraform output -raw admin_password_command | bash
 ```
 
-片付けは `terraform destroy` です。
+### 冗長化するとき
+
+`terraform.tfvars` の数字を変えて `terraform apply` するだけです。
+
+| 変数 | 既定 | 変えると |
+| --- | --- | --- |
+| `app_count` | 1 | Keycloak のタスク数。2 以上にすると ALB 配下で複数台になり、DB 経由 (jdbc-ping) で自動的にクラスタを組む |
+| `db_multi_az` | false | RDS をマルチ AZ にする |
+| `db_protect` | false | RDS の削除保護と最終スナップショットを有効にする (本番では true) |
+| `app_cpu` / `app_memory` | 1024 / 2048 | タスクのサイズ |
+| `db_instance_class` | db.t4g.micro | RDS のサイズ |
+
+### 運用メモ
+
+- ログ: CloudWatch Logs の `/ecs/sample-id-app-keycloak`
+- コンテナに入る: 出力された `ecs_exec_command` (ECS Exec)
+- サンプル realm はローカル専用です。本番の realm は管理コンソールか Keycloak の Terraform プロバイダーで作ってください
+- 片付けは `terraform destroy` (`db_protect = true` の場合は先に false にして apply が必要)
 
 ## 注意
 
-- 検証用の構成です。`start-dev` (開発モード) で動かしており、本番用の設定ではありません。
-- Terraform はデフォルト VPC がある前提です (リージョンに無い場合は `aws ec2 create-default-vpc` で作れます)。
-- `admin_password` は EC2 の user_data に埋め込まれるため、EC2 の設定を読める人には見えます。検証が終わったら `terraform destroy` してください。
-- EC2 では `repo_branch` のブランチにある `keycloak/` を使います。ローカルで変更した内容を反映するには push が必要です。
+- ローカルは `start-dev` (開発モード)、AWS は `start` (本番モード) で動かしています。
+- ECS タスクはパブリックサブネットに置いています (NAT Gateway の費用を避けるため)。セキュリティグループで ALB からの通信しか受けませんが、プライベートサブネットに置きたい場合は NAT Gateway を足してください。
+- Terraform の state には DB 接続先などが入るので、本番では S3 バックエンド (暗号化) に置いてください。

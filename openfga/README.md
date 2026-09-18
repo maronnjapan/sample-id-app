@@ -8,10 +8,10 @@ openfga/
 │   ├── docker-compose.yml   # OpenFGA + PostgreSQL (+ CLI 用の fga サービス)
 │   ├── store.fga.yaml       # サンプルの認可モデル・タプル・テスト
 │   └── setup.sh             # 起動してサンプルストアを取り込む
-└── cloud/
-    ├── main.tf / variables.tf / outputs.tf   # EC2 + セキュリティグループ (Terraform)
-    ├── terraform.tfvars.example
-    └── bootstrap.sh         # EC2 上で Docker を入れて setup.sh を実行する
+└── cloud/                   # AWS (ECS Fargate + RDS + ALB) の Terraform
+    ├── main.tf / network.tf / database.tf / loadbalancer.tf / ecs.tf / secrets.tf
+    ├── variables.tf / outputs.tf
+    └── terraform.tfvars.example
 ```
 
 ## ローカルで試す
@@ -62,42 +62,61 @@ curl -s http://localhost:8080/stores/<STORE_ID>/check \
 
 ## AWS にデプロイする
 
-前提: Terraform 1.5 以上、AWS CLI (認証済みプロファイル)
+本番でも使える最小構成です。台数は変数で増やせますが、既定では各 1 台で動かします。
+
+```
+クライアント → Route53 → ALB (HTTPS / ACM 証明書) → ECS Fargate (OpenFGA) → RDS (PostgreSQL)
+```
+
+前提: Terraform 1.5 以上、AWS CLI (認証済みプロファイル)、Route53 で管理しているドメイン
 
 ```bash
 cd openfga/cloud
-cp terraform.tfvars.example terraform.tfvars   # allowed_cidr と preshared_key を埋める
+cp terraform.tfvars.example terraform.tfvars   # domain_name, hosted_zone_id, allowed_cidr を埋める
 terraform init
 terraform apply
 ```
 
-作られるもの:
+作られるもの (ファイルごとに分けています):
 
-- EC2 (Ubuntu 24.04, デフォルト `t3.small`) 1 台。デフォルト VPC に配置
-- セキュリティグループ (`allowed_cidr` から 8080/8081 のみ許可)
-- SSM Session Manager 用の IAM ロール (SSH 鍵なしでログインできる)
+| ファイル | 内容 |
+| --- | --- |
+| `network.tf` | VPC (2 AZ)、パブリック / プライベートサブネット、セキュリティグループ |
+| `database.tf` | RDS PostgreSQL 17 (暗号化、7 日分のバックアップ)。パスワードは RDS が生成して Secrets Manager に保存 |
+| `loadbalancer.tf` | ACM 証明書 (DNS 検証)、ALB (HTTPS 終端)、Route53 の A レコード |
+| `ecs.tf` | ECS クラスター、タスク定義 (`migrate` → `run` の順に起動)、サービス、IAM ロール、CloudWatch Logs |
+| `secrets.tf` | API の事前共有キーを生成して Parameter Store に保存 |
 
-EC2 は起動時にこのリポジトリを clone し、`cloud/bootstrap.sh` で Docker のインストールと `local/setup.sh` の実行を行います。
-クラウドでは API を事前共有キー認証 (`preshared_key`) にし、Playground は無効にしています。
-
-`terraform apply` 完了後、5 分ほど待ってから出力された `openfga_api_url` にアクセスします。
-
-```bash
-curl -s -H "Authorization: Bearer <preshared_key>" http://<IP>:8080/stores
-```
-
-進捗を見たい場合は出力された `ssm_session_command` でログインして確認できます。
+API は事前共有キー認証 (`Authorization: Bearer <キー>`) で、Playground は無効です。
 
 ```bash
-sudo tail -f /var/log/cloud-init-output.log
-sudo docker ps
+KEY=$(terraform output -raw preshared_key_command | bash)
+curl -s -H "Authorization: Bearer $KEY" https://<domain_name>/stores
+
+# ローカルと同じ store.fga.yaml を取り込む (fga CLI はローカルの compose のものを流用)
+cd ../local
+docker compose run --rm -e FGA_API_URL=https://<domain_name> -e FGA_API_TOKEN="$KEY" fga store import --file store.fga.yaml
 ```
 
-片付けは `terraform destroy` です。
+### 冗長化するとき
+
+`terraform.tfvars` の数字を変えて `terraform apply` するだけです。
+
+| 変数 | 既定 | 変えると |
+| --- | --- | --- |
+| `app_count` | 1 | OpenFGA のタスク数 (ステートレスなので増やすだけでよい) |
+| `db_multi_az` | false | RDS をマルチ AZ にする |
+| `db_protect` | false | RDS の削除保護と最終スナップショットを有効にする (本番では true) |
+| `app_cpu` / `app_memory` | 512 / 1024 | タスクのサイズ |
+| `db_instance_class` | db.t4g.micro | RDS のサイズ |
+
+### 運用メモ
+
+- ログ: CloudWatch Logs の `/ecs/sample-id-app-openfga`
+- 片付けは `terraform destroy` (`db_protect = true` の場合は先に false にして apply が必要)
 
 ## 注意
 
-- 検証用の構成です。API は平文 HTTP なので、`allowed_cidr` は必ず自分の IP に絞ってください。
-- Terraform はデフォルト VPC がある前提です (リージョンに無い場合は `aws ec2 create-default-vpc` で作れます)。
-- `preshared_key` は EC2 の user_data に埋め込まれるため、EC2 の設定を読める人には見えます。検証が終わったら `terraform destroy` してください。
-- EC2 では `repo_branch` のブランチにある `openfga/` を使います。ローカルで変更した内容を反映するには push が必要です。
+- ECS タスクはパブリックサブネットに置いています (NAT Gateway の費用を避けるため)。セキュリティグループで ALB からの通信しか受けませんが、プライベートサブネットに置きたい場合は NAT Gateway を足してください。
+- gRPC (8081) は公開していません。必要なら ALB の gRPC 対応リスナーを追加してください。
+- Terraform の state には DB 接続先などが入るので、本番では S3 バックエンド (暗号化) に置いてください。

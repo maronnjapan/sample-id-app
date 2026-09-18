@@ -64,4 +64,3 @@ terraform.tfvars
 
 # setup で生成されるファイル (証明書・鍵など)
 athenz/local/generated/
-keycloak/cloud/certs/

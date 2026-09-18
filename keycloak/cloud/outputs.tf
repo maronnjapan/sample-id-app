@@ -1,14 +1,24 @@
-output "public_ip" {
-  description = "EC2 のパブリック IP"
-  value       = aws_instance.keycloak.public_ip
-}
-
 output "keycloak_url" {
-  description = "Keycloak の URL (自己署名証明書なのでブラウザの警告を許可して進む)"
-  value       = "https://${aws_instance.keycloak.public_ip}:8443/"
+  description = "Keycloak の URL"
+  value       = "https://${var.domain_name}/"
 }
 
-output "ssm_session_command" {
-  description = "EC2 にログインするコマンド (AWS CLI と Session Manager plugin が必要)"
-  value       = "aws ssm start-session --target ${aws_instance.keycloak.id} --region ${var.aws_region} --profile ${var.aws_profile}"
+output "admin_console_url" {
+  description = "管理コンソールの URL (ユーザー名 admin)"
+  value       = "https://${var.domain_name}/admin/"
+}
+
+output "admin_password_command" {
+  description = "管理者パスワードを取り出すコマンド"
+  value       = "aws ssm get-parameter --with-decryption --name ${aws_ssm_parameter.admin_password.name} --query Parameter.Value --output text --region ${var.aws_region} --profile ${var.aws_profile}"
+}
+
+output "db_endpoint" {
+  description = "RDS のエンドポイント"
+  value       = aws_db_instance.this.address
+}
+
+output "ecs_exec_command" {
+  description = "コンテナに入るコマンド (<TASK_ID> は aws ecs list-tasks で確認)"
+  value       = "aws ecs execute-command --cluster ${aws_ecs_cluster.this.name} --task <TASK_ID> --container keycloak --interactive --command /bin/bash --region ${var.aws_region} --profile ${var.aws_profile}"
 }

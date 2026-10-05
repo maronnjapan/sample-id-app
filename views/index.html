@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="ja">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <title>{{title}}</title>
+        <style>
+            :root {
+                color-scheme: light dark;
+                --bg: #f6f7f9;
+                --card: #ffffff;
+                --text: #1b1f24;
+                --muted: #5b6672;
+                --accent: #3b6fd4;
+                --border: #e2e6eb;
+            }
+            @media (prefers-color-scheme: dark) {
+                :root {
+                    --bg: #14171a;
+                    --card: #1d2125;
+                    --text: #e8eaed;
+                    --muted: #9aa4af;
+                    --accent: #7aa2f7;
+                    --border: #2c3238;
+                }
+            }
+            body {
+                margin: 0;
+                padding: 48px 20px;
+                background: var(--bg);
+                color: var(--text);
+                font-family:
+                    system-ui,
+                    -apple-system,
+                    "Segoe UI",
+                    "Hiragino Sans",
+                    "Noto Sans JP",
+                    sans-serif;
+                line-height: 1.7;
+            }
+            main {
+                max-width: 640px;
+                margin: 0 auto;
+                background: var(--card);
+                border: 1px solid var(--border);
+                border-radius: 12px;
+                padding: 32px;
+            }
+            h1 {
+                margin: 0 0 8px;
+                font-size: 24px;
+            }
+            .lead {
+                margin: 0 0 24px;
+                color: var(--muted);
+            }
+            dl {
+                display: grid;
+                grid-template-columns: max-content 1fr;
+                gap: 8px 16px;
+                margin: 0 0 24px;
+            }
+            dt {
+                color: var(--muted);
+                font-size: 14px;
+            }
+            dd {
+                margin: 0;
+                font-variant-numeric: tabular-nums;
+            }
+            ul {
+                margin: 0;
+                padding-left: 20px;
+            }
+            code {
+                background: var(--bg);
+                border: 1px solid var(--border);
+                border-radius: 4px;
+                padding: 1px 5px;
+                font-size: 13px;
+            }
+            footer {
+                margin-top: 24px;
+                padding-top: 16px;
+                border-top: 1px solid var(--border);
+                color: var(--muted);
+                font-size: 13px;
+            }
+            a {
+                color: var(--accent);
+            }
+        </style>
+    </head>
+    <body>
+        <script
+            src="https://accounts.google.com/gsi/client"
+            async
+            defer
+        ></script>
+
+        <main>
+            <h1>{{heading}}</h1>
+            <p class="lead">{{message}}</p>
+
+            <dl>
+                <div
+                    id="g_id_onload"
+                    data-client_id="398229935889-5jl8mcul24kl9auaf9ufd49v0f0djlke.apps.googleusercontent.com"
+                    data-ux_mode="redirect"
+                    data-login_uri="http://localhost:3333/callback"
+                    data-nonce="{{nonce}}"
+                ></div>
+                <div class="g_id_signin" data-type="standard"></div>
+                <dt>Node.js</dt>
+                <dd>{{nodeVersion}}</dd>
+            </dl>
+
+            <ul>
+                {{items}}
+            </ul>
+
+            <footer>
+                このページのHTMLはサーバー側で
+                <code>views/index.html</code> を読み込み、
+                プレースホルダーを埋めて返しています（ブラウザ側のJavaScriptは使っていません）。
+            </footer>
+        </main>
+    </body>
+</html>

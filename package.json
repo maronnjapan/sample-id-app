@@ -1,0 +1,15 @@
+{
+  "name": "sample-ssr-app",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "views/index.html をサーバー側でレンダリングして返す Express のサンプルアプリ",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "dependencies": {
+    "cookie-parser": "^1.4.7",
+    "express": "^5.2.1"
+  }
+}

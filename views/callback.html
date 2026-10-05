@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="ja">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <title>{{title}}</title>
+        <style>
+            :root {
+                color-scheme: light dark;
+                --bg: #f6f7f9;
+                --card: #ffffff;
+                --text: #1b1f24;
+                --muted: #5b6672;
+                --accent: #3b6fd4;
+                --border: #e2e6eb;
+            }
+            @media (prefers-color-scheme: dark) {
+                :root {
+                    --bg: #14171a;
+                    --card: #1d2125;
+                    --text: #e8eaed;
+                    --muted: #9aa4af;
+                    --accent: #7aa2f7;
+                    --border: #2c3238;
+                }
+            }
+            body {
+                margin: 0;
+                padding: 48px 20px;
+                background: var(--bg);
+                color: var(--text);
+                font-family:
+                    system-ui,
+                    -apple-system,
+                    "Segoe UI",
+                    "Hiragino Sans",
+                    "Noto Sans JP",
+                    sans-serif;
+                line-height: 1.7;
+            }
+            main {
+                max-width: 900px;
+                margin: 0 auto;
+                background: var(--card);
+                border: 1px solid var(--border);
+                border-radius: 12px;
+                padding: 32px;
+            }
+            h1 {
+                margin: 0 0 8px;
+                font-size: 24px;
+            }
+            h2 {
+                margin: 32px 0 12px;
+                font-size: 16px;
+                color: var(--muted);
+                text-transform: uppercase;
+                letter-spacing: 0.06em;
+            }
+            .lead {
+                margin: 0 0 24px;
+                color: var(--muted);
+            }
+            .notice {
+                margin: 0 0 24px;
+                padding: 12px 16px;
+                border: 1px solid var(--border);
+                border-left: 3px solid var(--accent);
+                border-radius: 6px;
+                background: var(--bg);
+                font-size: 14px;
+            }
+            table {
+                width: 100%;
+                border-collapse: collapse;
+                table-layout: fixed;
+            }
+            th,
+            td {
+                border: 1px solid var(--border);
+                padding: 8px 12px;
+                text-align: left;
+                vertical-align: top;
+                font-size: 14px;
+                overflow-wrap: anywhere;
+            }
+            th {
+                width: 220px;
+                color: var(--muted);
+                font-weight: 600;
+                background: var(--bg);
+            }
+            td.empty {
+                color: var(--muted);
+                text-align: center;
+            }
+            pre {
+                margin: 0;
+                padding: 12px 16px;
+                background: var(--bg);
+                border: 1px solid var(--border);
+                border-radius: 6px;
+                font-size: 13px;
+                white-space: pre-wrap;
+                overflow-wrap: anywhere;
+            }
+            code {
+                background: var(--bg);
+                border: 1px solid var(--border);
+                border-radius: 4px;
+                padding: 1px 5px;
+                font-size: 13px;
+            }
+            footer {
+                margin-top: 32px;
+                padding-top: 16px;
+                border-top: 1px solid var(--border);
+                color: var(--muted);
+                font-size: 13px;
+            }
+            a {
+                color: var(--accent);
+            }
+        </style>
+    </head>
+    <body>
+        <main>
+            <h1>{{heading}}</h1>
+            <p class="lead">{{message}}</p>
+            {{notice}}
+
+            <h2>リクエスト概要</h2>
+            <table>
+                <tbody>
+                    <tr><th>メソッド</th><td>{{method}}</td></tr>
+                    <tr><th>パス</th><td>{{path}}</td></tr>
+                    <tr><th>受信時刻</th><td>{{receivedAt}}</td></tr>
+                    <tr><th>Content-Type</th><td>{{contentType}}</td></tr>
+                    <tr><th>ボディの形式</th><td>{{bodyKind}}</td></tr>
+                    <tr><th>ボディのサイズ</th><td>{{bodySize}}</td></tr>
+                </tbody>
+            </table>
+
+            {{sections}}
+
+            <footer>
+                このページは <code>/callback</code> が受け取ったリクエストを
+                そのまま表示しています。同じ内容はサーバーのコンソールにも出力されます。
+                <a href="/">トップへ戻る</a>
+            </footer>
+        </main>
+    </body>
+</html>

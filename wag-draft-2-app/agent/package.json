@@ -1,0 +1,21 @@
+{
+  "name": "@wag-draft-2-app/agent",
+  "private": true,
+  "type": "module",
+  "description": "WAG draft-02 の Agent（疑似的なもの）",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "NODE_EXTRA_CA_CERTS=../certs/localhost.pem tsx src/index.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.0.0",
+    "typescript": "^7.0.2"
+  }
+}

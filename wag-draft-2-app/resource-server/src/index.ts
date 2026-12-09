@@ -3,13 +3,19 @@
  *
  * Authorization Server が発行したアクセストークンだけを受け付ける。WAG そのものは受け取らない。
  */
+import { readFileSync } from 'node:fs';
+import { createServer } from 'node:https';
 import { serve } from '@hono/node-server';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { Hono } from 'hono';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { z } from 'zod';
-import { AUTHORIZATION_SERVER, RESOURCE, tls } from './env.js';
+
+/** この Resource Server（MCP サーバー）の URL。アクセストークンの aud と比べる。 */
+const RESOURCE = 'https://localhost:4003/mcp';
+/** アクセストークンを発行する Authorization Server の issuer identifier。 */
+const AUTHORIZATION_SERVER = 'https://localhost:4002';
 
 const authorizationServerKeys = createRemoteJWKSet(new URL(`${AUTHORIZATION_SERVER}/.well-known/jwks.json`));
 const tickets = [{ id: 'DB-1', title: 'Migrate the orders table', comments: [] as { by: string; text: string }[] }];
@@ -53,4 +59,9 @@ app.post(new URL(RESOURCE).pathname, async (c) => {
   return transport.handleRequest(c.req.raw);
 });
 
-serve({ fetch: app.fetch, port: Number(new URL(RESOURCE).port), ...tls });
+serve({
+  fetch: app.fetch,
+  port: Number(new URL(RESOURCE).port),
+  createServer,
+  serverOptions: { key: readFileSync('../certs/localhost-key.pem'), cert: readFileSync('../certs/localhost.pem') },
+});

@@ -1,0 +1,23 @@
+{
+  "name": "@wag-draft-2-app/platform",
+  "private": true,
+  "type": "module",
+  "description": "WAG draft-02 の Platform と、その Workload Identity Provider",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "tsx src/index.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.11",
+    "hono": "^4.13.13",
+    "jose": "^6.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.0.0",
+    "typescript": "^7.0.2"
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "name": "@wag-draft-2-app/resource-server",
+  "private": true,
+  "type": "module",
+  "description": "WAG draft-02 の Resource Server。チケットを扱う最小限の MCP サーバー",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "NODE_EXTRA_CA_CERTS=../certs/localhost.pem tsx src/index.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.11",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "hono": "^4.13.13",
+    "jose": "^6.3.1",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.0.0",
+    "typescript": "^7.0.2"
+  }
+}

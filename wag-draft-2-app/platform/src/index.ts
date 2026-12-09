@@ -5,10 +5,16 @@
  * - Workload Identity Provider: Agent ごとに Workload Authorization Grant（WAG）を発行する（§5、§5.1）。
  */
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { createServer } from 'node:https';
 import { serve } from '@hono/node-server';
 import { Hono } from 'hono';
 import { SignJWT, exportJWK, generateKeyPair } from 'jose';
-import { AUTHORIZATION_SERVER, PLATFORM, tls } from './env.js';
+
+/** この Platform の URL。Workload Identity Provider の issuer identifier でもあり、https でなければならない（§5.1）。 */
+const PLATFORM = 'https://localhost:4001';
+/** WAG の宛先にしてよい Authorization Server の issuer identifier。 */
+const AUTHORIZATION_SERVER = 'https://localhost:4002';
 
 /** WAG を指すトークンタイプ（§5、§11.2）。Token Exchange の requested_token_type と issued_token_type に使う。 */
 const WAG_TOKEN_TYPE = 'urn:ietf:params:oauth:token-type:wag';
@@ -82,4 +88,9 @@ app.post('/token', async (c) => {
   return c.json({ access_token: wag, issued_token_type: WAG_TOKEN_TYPE, token_type: 'N_A', expires_in: WAG_LIFETIME });
 });
 
-serve({ fetch: app.fetch, port: Number(new URL(PLATFORM).port), ...tls });
+serve({
+  fetch: app.fetch,
+  port: Number(new URL(PLATFORM).port),
+  createServer,
+  serverOptions: { key: readFileSync('../certs/localhost-key.pem'), cert: readFileSync('../certs/localhost.pem') },
+});

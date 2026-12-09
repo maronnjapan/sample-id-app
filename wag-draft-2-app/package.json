@@ -1,29 +1,25 @@
 {
   "name": "wag-draft-2-app",
   "private": true,
-  "type": "module",
-  "description": "Workload Authorization Grant (draft-carleton-workload-authz-grant-02) の全ロールを手元で動かすサンプル",
+  "description": "Workload Authorization Grant (draft-carleton-workload-authz-grant-02) の全ロールを、ロールごとの別アプリとして手元で動かすサンプル",
   "engines": {
     "node": ">=22"
   },
+  "workspaces": [
+    "platform",
+    "authorization-server",
+    "resource-server",
+    "agent"
+  ],
   "scripts": {
     "certs": "mkdir -p certs && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 365 -subj /CN=localhost -addext subjectAltName=DNS:localhost -keyout certs/localhost-key.pem -out certs/localhost.pem",
-    "demo": "NODE_EXTRA_CA_CERTS=certs/localhost.pem tsx src/demo.ts",
-    "typecheck": "tsc --noEmit"
-  },
-  "dependencies": {
-    "@hono/node-server": "^2.1.11",
-    "@maronn-openid-connect/core": "0.13.0",
-    "@maronn-openid-connect/experimental": "file:./vendor/maronn-openid-connect-experimental",
-    "@modelcontextprotocol/sdk": "^1.32.2",
-    "hono": "^4.13.13",
-    "jose": "^6.3.1",
-    "zod": "^4.0.0"
+    "start": "concurrently --names platform,authorization-server,resource-server \"npm start --workspace platform\" \"npm start --workspace authorization-server\" \"npm start --workspace resource-server\"",
+    "scenario": "NODE_EXTRA_CA_CERTS=certs/localhost.pem node demo.mjs",
+    "demo": "concurrently --kill-others --success first --names servers,scenario \"npm start\" \"wait-on tcp:4001 tcp:4002 tcp:4003 && npm run scenario\"",
+    "typecheck": "npm run typecheck --workspaces"
   },
   "devDependencies": {
-    "@maronn-openid-connect/cli": "0.18.0",
-    "@types/node": "^22.0.0",
-    "tsx": "^4.0.0",
-    "typescript": "^7.0.2"
+    "concurrently": "^10.1.0",
+    "wait-on": "^9.5.1"
   }
 }

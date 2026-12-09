@@ -1,0 +1,26 @@
+{
+  "name": "@wag-draft-2-app/authorization-server",
+  "private": true,
+  "type": "module",
+  "description": "WAG draft-02 の Authorization Server。@maronn-openid-connect/cli の生成物を起動する",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "NODE_EXTRA_CA_CERTS=../certs/localhost.pem tsx src/index.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.11",
+    "@maronn-openid-connect/core": "0.13.0",
+    "@maronn-openid-connect/experimental": "file:./vendor/maronn-openid-connect-experimental",
+    "hono": "^4.13.13",
+    "jose": "^6.3.1"
+  },
+  "devDependencies": {
+    "@maronn-openid-connect/cli": "0.18.0",
+    "@types/node": "^22.0.0",
+    "tsx": "^4.0.0",
+    "typescript": "^7.0.2"
+  }
+}

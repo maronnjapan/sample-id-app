@@ -1,0 +1,29 @@
+{
+  "name": "wag-draft-2-app",
+  "private": true,
+  "type": "module",
+  "description": "Workload Authorization Grant (draft-carleton-workload-authz-grant-02) の全ロールを手元で動かすサンプル",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "certs": "mkdir -p certs && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 365 -subj /CN=localhost -addext subjectAltName=DNS:localhost -keyout certs/localhost-key.pem -out certs/localhost.pem",
+    "demo": "NODE_EXTRA_CA_CERTS=certs/localhost.pem tsx src/demo.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.11",
+    "@maronn-openid-connect/core": "0.13.0",
+    "@maronn-openid-connect/experimental": "file:./vendor/maronn-openid-connect-experimental",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "hono": "^4.13.13",
+    "jose": "^6.3.1",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@maronn-openid-connect/cli": "0.18.0",
+    "@types/node": "^22.0.0",
+    "tsx": "^4.0.0",
+    "typescript": "^7.0.2"
+  }
+}

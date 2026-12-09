@@ -1,0 +1,31 @@
+{
+  "cliVersion": "0.18.0",
+  "framework": "hono",
+  "features": {
+    "pkce": true,
+    "refreshToken": true,
+    "clientCredentials": true,
+    "introspection": true,
+    "revocation": true,
+    "requestObject": true,
+    "formPostResponseMode": true,
+    "implicitFlow": true,
+    "hybridFlow": true,
+    "par": false,
+    "tokenExchange": false,
+    "jarm": false,
+    "deviceAuthorizationGrant": false,
+    "idJag": false,
+    "wagDraft02": true,
+    "ciba": false,
+    "jwtIntrospectionResponse": false,
+    "rpInitiatedLogout": false,
+    "dynamicClientRegistration": false,
+    "googleLogin": false,
+    "dpop": false
+  },
+  "scopes": [],
+  "db": null,
+  "steps": null,
+  "endpointOrder": null
+}

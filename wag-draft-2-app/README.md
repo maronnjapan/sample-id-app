@@ -81,7 +81,7 @@ npx maronn-oidc generate hono --enable wag-draft-02 --output ./src/oidc-provider
 そこで、「入ったらこのコードになる」という前提で、次のように組んでいます。
 
 - `package.json` は、公開されている `@maronn-openid-connect/core` 0.13.0 と `@maronn-openid-connect/cli` 0.18.0 を、バージョンを固定して入れています。
-- `src/oidc-provider/` は、PR #304 のブランチでビルドした CLI に、上のコマンドを実行させた出力です。公開版の CLI 0.18.0 が `--enable wag-draft-02` なしで生成するコードとの差は、WAG の部分（`features/wag-draft-02/`、トークンエンドポイントの `[dispatch-wag-draft-02]` のブロックとその説明、`features/enabled.ts`、設定ファイル）だけです。
+- `src/oidc-provider/` は、PR #304 のブランチでビルドした CLI に、上のコマンドを実行させた出力です。公開版の CLI 0.18.0 が `--enable wag-draft-02` なしで生成するコードとの差は、WAG の部分（`features/wag-draft-02/`、トークンエンドポイントの二つのブロック `[dispatch-wag-draft-02]` と `[dispatch-authenticated-wag-draft-02]` とその説明、`features/enabled.ts`、設定ファイル）だけです。
 - 生成コードが使う `@maronn-openid-connect/experimental/wag-draft-02` は、PR #304 の `packages/experimental/src/wag-draft-02/` の写しを [`vendor/maronn-openid-connect-experimental/`](./vendor/maronn-openid-connect-experimental/) に置き、`file:` で参照しています。
 
 機能が公開されたら、`vendor/` を消して `@maronn-openid-connect/experimental` を公開版に替え、上のコマンドで生成し直せば、同じ構成になります。

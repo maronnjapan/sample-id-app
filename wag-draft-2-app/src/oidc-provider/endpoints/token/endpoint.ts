@@ -9,7 +9,7 @@ import { defineEndpoint } from '../step.js';
  * DPoP の機能があり、設定が認可サーバーに DPoP の nonce を求めるときは、`DPoP` ヘッダーのあるリクエストには、リクエストを解析した後のどのレスポンスにも次の nonce（`DPoP-Nonce`）を付け、認可サーバーが最近発行した nonce の無い DPoP proof を 400 の `use_dpop_nonce` で拒否する。
  * そのときも、`DPoP` ヘッダーの値が二つあるか、空か、空白を含むリクエストへの 400 の `invalid_dpop_proof` と、nonce の秘密が 32 バイトより短いときの 500 には、nonce を付けない。
  * WAG（draft-02）の機能があれば、`jwt-bearer` グラントで提示された Workload Authorization Grant（`typ` が `oauth-wag+jwt` のアサーション）を、クライアントを認証する前に検証し、登録した Workload Identity Provider が名指しした Agent のアクセストークンで応答する。
- * そのリクエストは、クライアントの資格情報を送ったときだけ、クライアントを認証する。
+ * クライアントの資格情報を送ったリクエストの Workload Authorization Grant は、クライアントを認証した後に検証し、同じアクセストークンで応答する。
  * 失敗したときは OAuth のエラーレスポンスで応答し、トークンレスポンスにもエラーレスポンスにも `Cache-Control: no-store` を付ける。
  *
  * @spec OIDC Core 1.0 §3.1.3
@@ -31,6 +31,7 @@ export const endpoint = defineEndpoint({
     'parse-request',
     'dispatch-wag-draft-02',
     'authenticate-client',
+    'dispatch-authenticated-wag-draft-02',
     'dispatch-client-credentials',
     'validate-grant-type',
     'validate-refresh-token-grant',

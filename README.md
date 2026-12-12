@@ -33,8 +33,7 @@ wag-draft-2-app/
 ├── platform/
 ├── authorization-server/
 │   ├── src/index.ts         Workload Identity Provider の登録と起動（このサンプルが書いたところ）
-│   ├── src/oidc-provider/   @maronn-openid-connect/cli の生成コード
-│   └── vendor/              公開前の実験的なパッケージの写し
+│   └── src/oidc-provider/   @maronn-openid-connect/cli の生成コード
 ├── resource-server/
 └── agent/
 ```
@@ -543,7 +542,7 @@ WAG の処理は、生成コードの次のファイルにあります。
 | [`features/wag-draft-02/steps/`](./wag-draft-2-app/authorization-server/src/oidc-provider/features/wag-draft-02/steps/) | トークンエンドポイントから `redemption.ts` を呼ぶ二つのブロック |
 | [`endpoints/token/pipeline.ts`](./wag-draft-2-app/authorization-server/src/oidc-provider/endpoints/token/pipeline.ts) | トークンエンドポイントの処理の順番。二つのブロックがどこにあるかが分かる |
 
-検証の部品（アサーションの復号、署名の検証、クレームの検証など）は、`@maronn-openid-connect/experimental/wag-draft-02`（このサンプルでは `vendor/` の写し）の関数です。
+検証の部品（アサーションの復号、署名の検証、クレームの検証など）は、`@maronn-openid-connect/experimental/wag-draft-02` の関数です。
 
 トークンエンドポイントは、リクエストを解析した直後に、一つ目の WAG のブロック（`dispatch-wag-draft-02`）を実行します。
 `grant_type` が `urn:ietf:params:oauth:grant-type:jwt-bearer` で、クライアントの資格情報（Basic 認証、`client_secret`、`client_assertion`）を送っていないリクエストは、ここで WAG を引き換えます。
@@ -648,14 +647,12 @@ Platform に `POST /agents` で Agent を作らせ、返った資格情報を `A
 cd authorization-server && npx maronn-oidc generate hono --enable wag-draft-02 --output ./src/oidc-provider --force
 ```
 
-ただし、機能 `wag-draft-02` は [maronn-openid-connect の PR #304](https://github.com/maronnjapan/maronn-openid-connect/pull/304) で足している途中で、公開されているパッケージにはまだ入っていません。
-そこで、「入ったらこのコードになる」という前提で、次のように組んでいます。
+`authorization-server/package.json` は、maronn-openid-connect の次の公開版を、バージョンを固定して入れます。
 
-- `authorization-server/package.json` は、公開されている `@maronn-openid-connect/core` 0.13.0 と `@maronn-openid-connect/cli` 0.18.0 を、バージョンを固定して入れる。
-- `authorization-server/src/oidc-provider/` は、PR #304 のブランチでビルドした CLI に、上のコマンドを実行させた出力である。公開版の CLI 0.18.0 が `--enable wag-draft-02` なしで生成するコードとの差は、WAG の部分（`features/wag-draft-02/`、トークンエンドポイントの二つのブロック `[dispatch-wag-draft-02]` と `[dispatch-authenticated-wag-draft-02]` とその説明、`features/enabled.ts`、設定ファイル）だけである。
-- 生成コードが使う `@maronn-openid-connect/experimental/wag-draft-02` は、PR #304 の `packages/experimental/src/wag-draft-02/` の写しを [`authorization-server/vendor/maronn-openid-connect-experimental/`](./wag-draft-2-app/authorization-server/vendor/maronn-openid-connect-experimental/) に置き、`file:` で参照する。
+- `@maronn-openid-connect/cli` 0.19.0：上のコマンドの CLI。機能 `wag-draft-02` は、この版で入った。
+- `@maronn-openid-connect/core` 0.13.0：生成コードが使う、OpenID Provider の処理。
+- `@maronn-openid-connect/experimental` 0.0.21：生成コードの WAG の部分が使う、`@maronn-openid-connect/experimental/wag-draft-02` の検証の関数。`wag-draft-02` は、この版で入った。
 
-機能が公開されたら、`authorization-server/vendor/` を消して `@maronn-openid-connect/experimental` を公開版に替え、上のコマンドで生成し直せば、同じ構成になります。
 WAG はまだ個人ドラフトなので、機能の名前に版（`draft-02`）を入れ、実験的な機能として扱っています。
 
 ## 手元で動かすための割り切り

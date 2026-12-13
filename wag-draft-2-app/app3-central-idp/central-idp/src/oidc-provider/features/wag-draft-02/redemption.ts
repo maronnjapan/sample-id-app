@@ -69,7 +69,7 @@ export type RedeemWagDraft02Dependencies = Pick<ProviderDependencies, 'accessTok
  * - `token_type` は `Bearer` である。`dpop` の機能があっても、鍵に束縛しない。
  * - リフレッシュトークンは発行しない（draft-02 §5 の MUST NOT）。ID トークンも発行しない。
  * - `nickname` は、トークンにもレコードにも入れない（draft-02 §10）。
- * - [このサンプルで変えたところ] 受け付けた `jti` を覚え、同じアサーションの再提示を `invalid_grant` で拒否する（draft-02 §9。src/replay.ts）。
+ * - [このサンプルで変えたところ] 署名とクレームを確かめた WAG の `jti` を覚え、同じアサーションの再提示を `invalid_grant` で拒否する（draft-02 §9。src/replay.ts）。リソースと scope の判定で拒否した WAG も、使用済みになる。
  *
  * 失敗したときの `error_description` は、誰が対処すべきか（認可サーバーの管理者か、プラットフォームか）で始まる（draft-02 §7）。
  * `wagDraft02Config.errorUris` に対処すべき側のリンクがあれば、`error_uri` に入れる。

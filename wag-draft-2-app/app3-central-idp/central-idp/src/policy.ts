@@ -40,7 +40,8 @@ export function setAgentPermissions(registration: WagDraft02Registration, sub: s
  * 2. その Agent に、そのリソースで許可する scope を決める。個別設定があればそれを、なければ変換表を使う。
  *    変換表では、WAG の roles のうち表にある値について、そのリソースの scope を合わせる。表にない値は無視する。
  * 3. 許可する scope がなければ、そのリソースを拒否する（invalid_target、draft-02 §7）。
- * 4. 求められた scope（トークンリクエストの scope、なければ WAG の scope）のうち、許可した分だけを発行する。
+ * 4. トークンリクエストの scope に、WAG が主張していない値があれば、invalid_scope で拒否する（draft-02 §5.1、§7）。
+ * 5. 求められた scope（トークンリクエストの scope、なければ WAG の scope）のうち、許可した分だけを発行する。
  *    どちらもなければ、許可した scope をすべて発行する。
  *    許可した分が一つもなければ、invalid_scope で拒否する（draft-02 §7）。
  *
@@ -77,7 +78,19 @@ export function decideCentralIdpGrant(options: {
     );
   }
 
-  const requested = splitScope(options.scope ?? claims.scope);
+  // トークンリクエストの scope は、WAG が主張した scope の中からだけ選べる（draft-02 §5.1。生成物の resolveWagDraft02Scope と同じ）。
+  // WIP が主張していない scope を求められたら、プラットフォームが対処すべき invalid_scope で拒否する。
+  const asserted = splitScope(claims.scope);
+  const fromRequest = splitScope(options.scope);
+  const notAsserted = fromRequest.filter((value) => !asserted.includes(value));
+  if (notAsserted.length > 0) {
+    throw Object.assign(
+      new WagDraft02Error('invalid_scope', 'platform', `the assertion does not assert the requested scope: ${notAsserted.join(' ')}`),
+      { basis },
+    );
+  }
+
+  const requested = fromRequest.length > 0 ? fromRequest : asserted;
   const scope = requested.length === 0 ? [...permitted] : [...new Set(requested.filter((value) => permitted.includes(value)))];
   if (scope.length === 0) {
     throw Object.assign(

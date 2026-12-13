@@ -83,6 +83,9 @@ app.post(new URL(RESOURCE).pathname, async (c) => {
   return transport.handleRequest(c.req.raw);
 });
 
+// このサーバーはセッションも SSE のストリームも持たないので、POST 以外は 405 を返す（MCP の Streamable HTTP）。
+app.on(['GET', 'DELETE'], new URL(RESOURCE).pathname, (c) => c.body(null, 405, { Allow: 'POST' }));
+
 serve({
   fetch: app.fetch,
   port: Number(new URL(RESOURCE).port),

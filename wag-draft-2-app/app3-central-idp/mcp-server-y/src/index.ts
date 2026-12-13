@@ -25,6 +25,11 @@ const TOOL_SCOPES: Record<string, string | undefined> = {
   delete_logs: 'logs:write',
 };
 
+/** ツールに要る scope を引く。表に書いたツールだけを見る（`constructor` のような名前で、表にない値を引かない）。 */
+function requiredScope(tool: unknown): string | undefined {
+  return typeof tool === 'string' && Object.hasOwn(TOOL_SCOPES, tool) ? TOOL_SCOPES[tool] : undefined;
+}
+
 const centralIdpKeys = createRemoteJWKSet(new URL(`${CENTRAL_IDP}/.well-known/jwks.json`));
 let logs = [
   { at: '2026-12-01T09:00:00Z', service: 'orders-db', message: 'slow query on orders (2.4 s)' },
@@ -75,9 +80,12 @@ app.post(new URL(RESOURCE).pathname, async (c) => {
   const { payload } = verified;
   const granted = String(payload.scope ?? '').split(' ');
 
-  const message = await c.req.raw.clone().json().catch(() => undefined);
-  if (message?.method === 'tools/call') {
-    const required = TOOL_SCOPES[message.params?.name];
+  // ツールを呼ぶリクエストなら、そのツールに要る scope がアクセストークンにあるかを確かめる。
+  // JSON-RPC の batch（配列）で送られても、中のツールの呼び出しをすべて確かめる。
+  const body = await c.req.raw.clone().json().catch(() => undefined);
+  for (const message of Array.isArray(body) ? body : [body]) {
+    if (message?.method !== 'tools/call') continue;
+    const required = requiredScope(message.params?.name);
     if (required !== undefined && !granted.includes(required)) {
       return c.json({ error: 'insufficient_scope' }, 403, {
         'WWW-Authenticate': challenge({
@@ -88,15 +96,22 @@ app.post(new URL(RESOURCE).pathname, async (c) => {
       });
     }
   }
+  // 念のため、ツールの中でも scope を確かめる。上の確認をすり抜けるリクエストがあっても、ツールは動かない。
+  const ensureScope = (tool: string): void => {
+    const required = requiredScope(tool);
+    if (required !== undefined && !granted.includes(required)) throw new Error(`insufficient_scope: the tool ${tool} needs ${required}`);
+  };
 
   const server = new McpServer({ name: 'logs', version: '1.0.0' });
   server.registerTool('whoami', { description: 'Show who is calling' }, async () => ({
     content: [{ type: 'text', text: JSON.stringify({ sub: payload.sub, aud: payload.aud, scope: payload.scope }) }],
   }));
-  server.registerTool('search_logs', { description: 'Search the logs', inputSchema: { service: z.string() } }, async ({ service }) => ({
-    content: [{ type: 'text', text: JSON.stringify(logs.filter((log) => log.service === service)) }],
-  }));
+  server.registerTool('search_logs', { description: 'Search the logs', inputSchema: { service: z.string() } }, async ({ service }) => {
+    ensureScope('search_logs');
+    return { content: [{ type: 'text', text: JSON.stringify(logs.filter((log) => log.service === service)) }] };
+  });
   server.registerTool('delete_logs', { description: 'Delete the logs of a service', inputSchema: { service: z.string() } }, async ({ service }) => {
+    ensureScope('delete_logs');
     logs = logs.filter((log) => log.service !== service);
     return { content: [{ type: 'text', text: JSON.stringify({ deleted: service }) }] };
   });
@@ -104,6 +119,9 @@ app.post(new URL(RESOURCE).pathname, async (c) => {
   await server.connect(transport);
   return transport.handleRequest(c.req.raw);
 });
+
+// このサーバーはセッションも SSE のストリームも持たないので、POST 以外は 405 を返す（MCP の Streamable HTTP）。
+app.on(['GET', 'DELETE'], new URL(RESOURCE).pathname, (c) => c.body(null, 405, { Allow: 'POST' }));
 
 serve({
   fetch: app.fetch,

@@ -24,7 +24,7 @@ Agent は LLM を使わない MCP クライアントで、決まった順にツ�
 ```text
 wag-draft-2-app/
 ├── package.json                 npm workspaces のルート。起動のスクリプト
-├── certs/                       npm run certs が作る証明書（Git には入れない）
+├── certs/                       npm run certs が作る証明書と、各サーバーが初回に作る署名鍵（Git には入れない）
 ├── app1-exchange/
 │   ├── platform/                WIP（WAG の発行関数）、ランチャー、Agent のランタイム、確かめること
 │   ├── authorization-server/    認可サーバー。src/oidc-provider/ は CLI の生成コード
@@ -59,8 +59,9 @@ WIP は、ランタイムから呼ばれる関数（WAG の発行関数）とし
 
 認可サーバーは、[maronn-openid-connect](https://github.com/maronnjapan/maronn-openid-connect) の CLI が生成した OpenID Provider です。
 `--enable wag-draft-02` で WAG の機能を入れ、使わない機能（リフレッシュトークン、クライアントクレデンシャルなど）は外しました。
-生成コードは各パッケージの `npm run generate` で作り直せます。
 このサンプルで生成コードに入れた変更は、[生成コードに入れた変更](#生成コードに入れた変更)にまとめました。
+認可サーバーのパッケージで `npm run generate` を実行すると、同じ生成コードを `.generated/oidc-provider/` に作ります（Git には入れない）。
+`src/oidc-provider/` を上書きしないので、CLI を更新したときは、`.generated/` と見比べて変更を移してください。
 
 ## 動かし方
 
@@ -68,6 +69,7 @@ WIP は、ランタイムから呼ばれる関数（WAG の発行関数）とし
 
 - Node.js 22 以上（npm を含む）
 - `openssl`（証明書を作るため）
+- macOS か Linux のシェル（`npm` のスクリプトが `VAR=value コマンド` の形を使うため。Windows では WSL を使う）
 - 空いているポート 4101〜4103、4109、4201〜4203、4301〜4305、4309
 
 ### 依存と証明書の準備
@@ -95,6 +97,11 @@ npm run certs
 WAG の `iss` は https の URL でなければならない（§5.1）ので、どのサーバーもこの証明書で HTTPS を待ち受けます。
 各パッケージの `npm start` は、`NODE_EXTRA_CA_CERTS` でこの証明書を信頼させます。
 
+WIP と認可サーバーは、署名鍵を初めて起動したときに作り、`certs/` に PEM で保存します（`app1-wip-key.pem`、`app1-as-key.pem` など）。
+次に起動したときも同じ鍵を使い、`kid` は公開鍵の JWK Thumbprint（RFC 7638）です。
+起動したままの認可サーバーは WIP の JWK Set を、MCP サーバーは認可サーバーの JWK Set をキャッシュするので、起動のたびに鍵を作り直すと、相手が古い鍵で検証して失敗するからです。
+鍵を作り直したいときは、サーバーを止めて `certs/` の `*-key.pem`（`localhost-key.pem` 以外）を消します。
+
 型の検査は `npm run typecheck` で、10 個のパッケージをまとめて実行できます。
 
 ### アプリを動かす
@@ -113,7 +120,7 @@ npm run app3
 
 `npm run app1` は、認可サーバーと MCP サーバーを起動し、ポートが待ち受けを始めたらプラットフォームを動かします。
 プラットフォームは、流れをひととおり動かして途中の値を表示したあと、「確かめること」を順に実行し、結果を ✔ と ✘ で表示します。
-すべて期待どおりなら、`8/8 件が期待どおり` のように表示してサーバーを止め、終了コード 0 で終わります。
+すべて期待どおりなら、`10/10 件が期待どおり` のように表示してサーバーを止め、終了コード 0 で終わります。
 一つでも期待と違えば、終了コード 1 で終わります。
 `app2`、`app3` も同じです。
 
@@ -141,7 +148,7 @@ cd app1-exchange/platform && npm start
 | `Error: listen EADDRINUSE` | そのポートを、ほかのプロセスが使っている。前に起動したサーバーが残っていれば止める。 |
 | `Error: ENOENT: no such file or directory, open '../../certs/localhost-key.pem'` | 証明書がない。`wag-draft-2-app/` で `npm run certs` を実行する。 |
 | `fetch failed` と `self-signed certificate` が出る | `NODE_EXTRA_CA_CERTS` が付いていない。パッケージは `npm start` で起動する。 |
-| `:servers` で起動したまま、認可サーバーだけを再起動したあと、MCP サーバーが 401 を返し続ける | 認可サーバーは起動のたびに鍵を作り直す（`kid` は変わらない）が、MCP サーバーは取得した鍵をキャッシュする。MCP サーバーも再起動する。 |
+| `:servers` で起動したまま WIP の鍵（`*-wip-key.pem`）を消したあと、トークンの交換が `invalid_grant`（`the assertion signature cannot be verified ...`）になる | 認可サーバーは WIP の JWK Set を 5 分キャッシュし、知らない `kid` でも取り直さない。認可サーバーも起動し直す。 |
 
 ## アプリ①：WAG を交換してリソースサーバーを呼ぶ
 
@@ -172,25 +179,25 @@ sequenceDiagram
 - **WAG の発行関数**（[`wip.ts`](./wag-draft-2-app/app1-exchange/platform/src/wip.ts)）：鍵はこの関数の中にだけあり、Agent には渡しません。ランチャーに設定した認可サーバーにだけ WAG を発行します。
 - **Agent**（[`agent.ts`](./wag-draft-2-app/app1-exchange/platform/src/agent.ts)）：MCP サーバーを呼ぶ前に WAG を作り、`grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`、`assertion`、`resource` でトークンエンドポイントに出します。`client_id` もクライアント認証も送りません（§5）。
 - **認可サーバー**（[`index.ts`](./wag-draft-2-app/app1-exchange/authorization-server/src/index.ts)）：WIP を設定で登録します（§6。登録の方法は仕様が決めていない）。WAG の `iss` に一致する登録の `jwks_uri` の鍵でだけ署名を確かめ（§6.1）、`typ`、`aud`、期限を確かめて、登録の方針が許可する範囲でアクセストークンを発行します。
-- **MCP サーバー**（[`index.ts`](./wag-draft-2-app/app1-exchange/resource-server/src/index.ts)）：認可サーバーの JWK Set で署名を確かめ、`iss`、`aud`、期限、`typ`（`at+jwt`）を確かめます。WAG も WIP も知りません。
+- **MCP サーバー**（[`index.ts`](./wag-draft-2-app/app1-exchange/resource-server/src/index.ts)）：認可サーバーの JWK Set で署名を確かめ、`iss`、`aud`、期限、`typ`（`at+jwt`）を確かめます。WAG も WIP も知りません。トークンがなければ `WWW-Authenticate: Bearer` だけを、検証に落ちれば `error="invalid_token"` を付けた 401 を返します（RFC 6750 §3.1）。
 
 WAG の中身は次のとおりです（`npm run app1` の表示から）。
 
 ```text
-header: { typ: 'oauth-wag+jwt', alg: 'ES256', kid: 'wip-key-97b58c35-…' }
+header: { typ: 'oauth-wag+jwt', alg: 'ES256', kid: 'Hh43NJYAkbcEMzAnYSpjvJQj5f9Vxe7OawWz4YH5Zbo' }
 claims: {
   iss: 'https://localhost:4101',
-  sub: 'agent/ff65cff9-d125-4e16-b251-1e249d4a6592',
+  sub: 'agent/c7ac9095-a074-4d0d-8b9e-0d0dbd947c15',
   aud: 'https://localhost:4102',
-  iat: 1797149567,
-  exp: 1797149612,
-  jti: '20f4b507-30ea-41da-a39f-1637d95b4a75',
+  iat: 1797151102,
+  exp: 1797151147,
+  jti: '99802e2a-875c-4540-970a-f3b4c3ea494e',
   nickname: 'Ticket triage',
   scope: 'tickets:read'
 }
 ```
 
-交換したアクセストークンの `sub` は、認可サーバーでの登録の id と WAG の `sub` を `:` でつないだ `acme-platform:agent/ff65cff9-…` です（§4）。
+交換したアクセストークンの `sub` は、認可サーバーでの登録の id と WAG の `sub` を `:` でつないだ `acme-platform:agent/c7ac9095-…` です（§4）。
 `aud` は求めた `resource`（`https://localhost:4103/mcp`）だけで、応答にリフレッシュトークンはありません（§5）。
 `expires_in` は 105 秒で、アクセストークンは WAG の期限（45 秒）に、認可サーバーが許す時刻のずれ（60 秒）を足した時刻より後まで使えません。
 
@@ -206,13 +213,17 @@ claims: {
 | 期限切れ | `exp` を 120 秒前にした WAG | 400 `invalid_grant` |
 | jti の再利用 | 同じ WAG を 2 回交換する | 1 回目は 200、2 回目は 400 `invalid_grant` |
 | 許可していない resource | `resource` を `https://localhost:4103/admin` にする | 400 `invalid_target` |
+| （追加）許可していない scope | 登録の方針が許可しない `tickets:write` も `scope` に入れた WAG | 400 `invalid_scope` |
+| （追加）client_id に意味を持たせない | トークンリクエストに `client_id=some-client` を付ける | 200。アクセストークンの `client_id` は `acme-platform:agent/…` のまま |
+
+「（追加）」の 2 件は、求められた「確かめること」にはありませんが、仕様部分の実装として挙げた `invalid_scope` と `client_id` の扱いを確かめるために足しました。
 
 `npm run app1` の「確かめること」の表示は次のとおりです。
 
 ```text
 == 確かめること ==
 ✔ 正常: 交換して RS を呼べる。トークン応答に refresh_token がない。アクセストークンの aud が RS
-    → 200。応答のキーは access_token, token_type, expires_in, scope。aud は ["https://localhost:4103/mcp"]。RS の whoami は {"sub":"acme-platform:agent/b7d2b2ca-…","scope":"tickets:read"}
+    → 200。応答のキーは access_token, token_type, expires_in, scope。aud は ["https://localhost:4103/mcp"]。RS の whoami は {"sub":"acme-platform:agent/d9b07545-708d-4d2b-a4fc-e460cdd5caba","scope":"tickets:read"}
 ✔ 未登録の iss: invalid_grant
     → 400 invalid_grant（An administrator of the authorization server must act: no Workload Identity Provider registration matches the assertion）
 ✔ 署名の不一致: invalid_grant
@@ -227,8 +238,12 @@ claims: {
     → 1 回目は 200、2 回目は 400 invalid_grant（The platform must act: the assertion jti has already been used）
 ✔ 許可していない resource: invalid_target
     → 400 invalid_target（An administrator of the authorization server must act: the agent holds no permission for the requested resource）
+✔ （追加）許可していない scope: invalid_scope
+    → 400 invalid_scope（An administrator of the authorization server must act: the agent holds no permission for the requested scope: tickets:write）
+✔ （追加）client_id に意味を持たせない: 送っても無視して発行する
+    → client_id=some-client を付けても 200。アクセストークンの client_id は acme-platform:agent/d9b07545-708d-4d2b-a4fc-e460cdd5caba
 
-8/8 件が期待どおり
+10/10 件が期待どおり
 ```
 
 `error_description` は、誰が対処すべきか（認可サーバーの管理者か、プラットフォームか）で始まります（§7）。
@@ -267,7 +282,7 @@ sequenceDiagram
     Note over Agent: 見つけ直さず、WAG を作り直して交換し、1 回だけ再試行する
 ```
 
-- **MCP サーバー**（[`index.ts`](./wag-draft-2-app/app2-renewal/resource-server/src/index.ts)）：アプリ①に、保護リソースメタデータ（RFC 9728）を足しました。URL は、リソースのパス（`/mcp`）の前に `/.well-known/oauth-protected-resource` を入れたものです（RFC 9728 §3.1）。401 の `WWW-Authenticate` には `resource_metadata` を入れ、トークンがないときは `error` を付けず、無効か期限切れのときは `error="invalid_token"` を付けます（RFC 6750 §3.1）。
+- **MCP サーバー**（[`index.ts`](./wag-draft-2-app/app2-renewal/resource-server/src/index.ts)）：アプリ①に、保護リソースメタデータ（RFC 9728）を足しました。URL は、リソースのパス（`/mcp`）の前に `/.well-known/oauth-protected-resource` を入れたものです（RFC 9728 §3.1）。401 の `WWW-Authenticate` には `resource_metadata` を入れ、トークンがないときは `error` を付けず、無効か期限切れのときは `error="invalid_token"` を付けます（RFC 6750 §3.1）。セッションも SSE のストリームも持たないので、`/mcp` への GET と DELETE には 405 を返します（MCP の Streamable HTTP。アプリ①③の MCP サーバーも同じ）。
 - **Agent**（[`agent.ts`](./wag-draft-2-app/app2-renewal/platform/src/agent.ts)）：MCP の SDK に渡す `fetch` の中で、アクセストークンを付け、401 が返ったら取り直して 1 回だけ再試行します。認可サーバーを見つけるのは最初の 401 のときだけで、次からは前回確かめた認可サーバーを使います。見つけた認可サーバーは、ランチャーに設定したものか（信頼してよいか）と、メタデータの `authorization_grant_profiles_supported` に `urn:ietf:params:oauth:grant-profile:wag`、`grant_types_supported` に jwt-bearer があるかを確かめます（§8）。WAG で主張する scope は、401 の `scope` か、保護リソースメタデータの `scopes_supported` から選びます。期限の前に作り直す設定（`renewBeforeExpirySeconds`）もあります。
 - **認可サーバー**：アプリ①と同じで、アクセストークンの有効期間だけを 5 秒にしました。
 
@@ -278,7 +293,7 @@ sequenceDiagram
 
 | 確かめること | 作り方 | 結果 |
 |---|---|---|
-| 初回 | トークンを持たない Agent がツールを呼ぶ | 401（`error` なし）→ 認可サーバーを見つける → 交換 → 再試行で 200 |
+| 初回 | トークンを持たない Agent がツールを呼ぶ | 401（`error` なし、`resource_metadata` あり）→ その URL から認可サーバーを見つける → 交換 → 再試行で 200 |
 | アクセストークン切れ | 期限の前に作り直さない Agent で、期限の 1 秒後に呼ぶ | 401（`invalid_token`）→ 見つけ直さずに交換 → 再試行で 200 |
 | 期限前の作り直し | 残りが 2 秒を切ったら作り直す Agent で、期限の 1.5 秒前に呼ぶ | 呼ぶ前に作り直し、401 が出ない |
 | WAG 切れ | 作ってから 71 秒たった WAG を交換する | 400 `invalid_grant` |
@@ -355,7 +370,8 @@ jti の再提示を拒否するので、MCP サーバーごとに新しい WAG �
 2. その Agent（登録と `sub` の組）に個別設定があれば、それを使い、変換表は見ません。管理者は `PUT /admin/agent-permissions` で個別設定を入れます。
 3. 個別設定がなければ、WAG の `roles` のうち、その登録の変換表にある値について、そのリソースの scope を合わせます。表にない値は無視します。
 4. そのリソースで許可する scope がなければ、`invalid_target` で拒否します。
-5. 求められた scope（トークンリクエストの `scope`、なければ WAG の `scope`）のうち、許可した分だけを発行します（§5.1 の MAY）。求められていなければ、許可した分をすべて発行します。許可した分が一つもなければ `invalid_scope` で拒否します。
+5. トークンリクエストの `scope` に、WAG が主張していない値があれば、`invalid_scope` で拒否します。WAG の `scope` は、WIP がそのリクエストに主張するもので（§5.1）、生成コードの照合も同じ扱いです。
+6. 求められた scope（トークンリクエストの `scope`、なければ WAG の `scope`）のうち、許可した分だけを発行します（§5.1 の MAY）。求められていなければ、許可した分をすべて発行します。許可した分が一つもなければ `invalid_scope` で拒否します。
 
 ロールの値は、それを出した WIP の中でだけ意味を持つので、変換表は登録ごとに持ちます（§6.2）。
 Globex が `databases-team` を出しても、Globex の変換表にはないので、何も許可されません。
@@ -370,6 +386,7 @@ Globex が `databases-team` を出しても、Globex の変換表にはないの
 
 MCP サーバー X と Y（[X](./wag-draft-2-app/app3-central-idp/mcp-server-x/src/index.ts)、[Y](./wag-draft-2-app/app3-central-idp/mcp-server-y/src/index.ts)）は、アプリ②の MCP サーバーに、ツールごとの scope の確認を足しました。
 scope が足りないツールを呼ぶと、403 と `WWW-Authenticate: Bearer error="insufficient_scope", scope="…"` を返します（RFC 6750 §3.1）。
+JSON-RPC の batch（配列）で送られても、中のツールの呼び出しをすべて確かめます。念のため、ツールの中でも同じ確認をします。
 
 | MCP サーバー | ツール | 要る scope |
 |---|---|---|
@@ -394,7 +411,11 @@ scope が足りないツールを呼ぶと、403 と `WWW-Authenticate: Bearer e
 | 表にないロール値 | `marketing` の Agent が X を求める | 400 `invalid_target` |
 | 別の issuer が出した同名ロール | Globex の `databases-team` の Agent が X を求める | 400 `invalid_target`（Globex の `auditors` は Y で 200） |
 | X 向けのトークンを Y で使う | X 向けのアクセストークンで Y を呼ぶ | Y が 401 `invalid_token` |
+| （追加）WAG が主張していない scope を求める | WAG は `tickets:read` だけを主張し、トークンリクエストで `tickets:read comments:write` を求める | 400 `invalid_scope` |
+| （追加）batch で scope の確認を素通りしない | `frontend-team`（X は `tickets:read` だけ）のトークンで、`close_ticket` を配列に入れて送る | 403 `insufficient_scope` |
 | 判定の記録が残る | `GET /admin/decisions` を読む | 発行も拒否も、根拠とともに残っている |
+
+「（追加）」の 2 件は、求められた「確かめること」にはありませんが、レビューで見つけて直した問題が戻らないように足しました。
 
 ```text
 == 確かめること ==
@@ -416,10 +437,14 @@ scope が足りないツールを呼ぶと、403 と `WWW-Authenticate: Bearer e
     → Globex の databases-team は X で 400 invalid_target（An administrator of the authorization server must act: the agent holds no permission for the requested resource）。Globex の auditors は Y で 200（scope「logs:read」）
 ✔ X 向けのアクセストークンを Y で使う: Y が 401（invalid_token）
     → 401（WWW-Authenticate: Bearer error="invalid_token", error_description="the access token is invalid", resource_metadata="https://localhost:4304/.well-known/oauth-protected-resource/mcp"）
+✔ （追加）WAG が主張していない scope を、トークンリクエストで求める: invalid_scope
+    → 400 invalid_scope（The platform must act: the assertion does not assert the requested scope: comments:write）
+✔ （追加）JSON-RPC の batch で送っても、ツールの scope の確認を素通りしない: 403
+    → scope「tickets:read」のトークンで batch を送ると 403（WWW-Authenticate: Bearer error="insufficient_scope", scope="tickets:write", error_description="the tool close_ticket needs tickets:write", resource_metadata="https://localhost:4303/.well-known/oauth-protected-resource/mcp"）
 ✔ 判定の記録が残る
-    → 15 件（発行 8 件、拒否 7 件）。…
+    → 17 件（発行 9 件、拒否 8 件）。…
 
-10/10 件が期待どおり
+12/12 件が期待どおり
 ```
 
 ## 生成コードに入れた変更
@@ -431,16 +456,18 @@ scope が足りないツールを呼ぶと、403 と `WWW-Authenticate: Bearer e
 | ファイル | 変更 | 理由 |
 |---|---|---|
 | アプリ①②の `redemption.ts` | 署名とクレームを確かめた直後に、`src/replay.ts` の `rejectReplayedWagDraft02` を呼ぶ | 生成コードは `jti` を覚えない（§9 の未決の論点）。このサンプルでは、同じ WAG の再提示を `invalid_grant` で拒否すると決めた |
-| アプリ③の `redemption.ts` | 上と同じ jti の確認に加えて、登録の方針（`permissions`）とリソース・scope の照合を、`src/policy.ts` の `decideCentralIdpGrant` に差し替え、判定を記録する | 中央 IdP の変換表と個別設定で決め、求めた scope の一部だけを発行できるようにする（生成コードは、一部でも許可していなければ `invalid_scope` にする） |
+| アプリ③の `redemption.ts` | 上と同じ jti の確認に加えて、登録の方針（`permissions`）とリソース・scope の照合を、`src/policy.ts` の `decideCentralIdpGrant` に差し替え、判定を記録する | 中央 IdP の変換表と個別設定で決め、許可した分だけの scope を発行できるようにする（生成コードは、一部でも許可していなければ `invalid_scope` にする）。WAG が主張していない scope を求められたときに `invalid_scope` にするのは、生成コードと同じ |
 | アプリ③の `config.ts` | 登録の型の `permissions` を `roleTable` に差し替える | 登録ごとに変換表を持たせる |
 
 `jti` は、登録の id と組にして、WAG を受け付けられる間（`exp` に時刻のずれの 60 秒を足した時刻まで）だけメモリーに覚えます。
 署名とクレームを確かめてから覚えるので、偽の WAG で他人の `jti` を使用済みにすることはできません。
+覚えるのはリソースと scope を判定する前なので、`invalid_target` や `invalid_scope` で拒否した WAG も使用済みになります。
+盗まれた WAG で、どのリソースや scope なら通るかを何度も試されないようにするためです。
 
 ## 手元で動かすための割り切り
 
-- 鍵（WIP の ES256、認可サーバーの RS256）は起動のたびにメモリーに作り、どこにも保存しません。
-- WIP の登録、変換表、個別設定、使った `jti`、判定の記録は、メモリーにだけあり、再起動すると消えます。
+- 鍵（WIP の ES256、認可サーバーの RS256）は、`certs/` に暗号化せずに PEM で保存します。鍵の入れ替え（ローテーション）もしません。
+- WIP の登録と変換表はコードに書きます。個別設定、使った `jti`、判定の記録はメモリーにだけあり、再起動すると消えます。
 - 管理者の API のトークンは、固定の値（`local-admin-token`）です。
 - 証明書は自己署名で、`localhost` だけに使えます。
 - 認可サーバーが許す時刻のずれ（60 秒）は、ライブラリの定数（`WAG_DRAFT_02_CLOCK_SKEW_SEC`）で、設定では変えられません。

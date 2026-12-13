@@ -11,11 +11,11 @@ import { readFileSync } from 'node:fs';
 import { createServer } from 'node:https';
 import { serve } from '@hono/node-server';
 import { Hono } from 'hono';
-import { exportJWK, generateKeyPair } from 'jose';
 import { listDecisions } from './decision-log.js';
 import { applyOidc } from './oidc-provider/apply.js';
 import { wagDraft02Config } from './oidc-provider/features/wag-draft-02/config.js';
 import { setAgentPermissions, type AgentPermissions } from './policy.js';
+import { loadSigningKey } from './signing-key.js';
 
 /** この中央 IdP の issuer identifier。 */
 const CENTRAL_IDP = 'https://localhost:4302';
@@ -52,9 +52,10 @@ wagDraft02Config.registrations.push(
   },
 );
 
-const { publicKey, privateKey } = await generateKeyPair('RS256');
-const keyId = 'central-idp-key';
-const signingKey = { privateKey, publicJwk: { ...(await exportJWK(publicKey)), kid: keyId, alg: 'RS256', use: 'sig' }, keyId };
+// アクセストークンに署名する鍵。ファイルに置き、次に起動したときも同じ鍵を使う（src/signing-key.ts）。
+// 起動したままのリソースサーバーが、キャッシュした鍵で検証できる。本番向けの鍵の管理は扱わない。
+const { privateKey, publicJwk, kid } = await loadSigningKey({ alg: 'RS256', file: '../../certs/app3-central-idp-key.pem' });
+const signingKey = { privateKey, publicJwk, keyId: kid };
 
 const app = new Hono();
 

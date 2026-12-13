@@ -1,5 +1,5 @@
 /**
- * 受け付けた WAG の jti を覚え、同じ jti の再提示を拒否する。
+ * 署名とクレームを確かめた WAG の jti を覚え、同じ jti の再提示を拒否する。
  *
  * 仕様では決まっていない（draft-02 §9 の未決の論点。RFC 7523 §3 では MAY）ので、このサンプルで決めたことである。
  * 生成コードの redemption.ts は jti を覚えないので、そこから、署名とクレームを確かめた直後にこの関数を呼ぶ。
@@ -22,6 +22,8 @@ const usedJtis = new Map<string, number>();
  * 覚えておくのは、その WAG を受け付けられる間（exp に時刻のずれの許容を足した時刻まで）だけである。
  * それより後は、期限切れとして拒否される。
  * 確かめることと覚えることを、間に await を挟まずに続けて行うので、同時に届いた同じ WAG の片方だけが通る。
+ * 覚えるのは、リソースと scope を判定する前である。そのため、invalid_target や invalid_scope で拒否した WAG も、使用済みになる。
+ * 盗まれた WAG で、どのリソースや scope なら通るかを何度も試されないようにするためである。
  */
 export function rejectReplayedWagDraft02(options: { registration: WagDraft02Registration; claims: WagDraft02Claims }): void {
   const now = Math.floor(Date.now() / 1000);
@@ -33,5 +35,7 @@ export function rejectReplayedWagDraft02(options: { registration: WagDraft02Regi
   if (usedJtis.has(key)) {
     throw new WagDraft02Error('invalid_grant', 'platform', 'the assertion jti has already been used');
   }
-  usedJtis.set(key, options.claims.exp + WAG_DRAFT_02_CLOCK_SKEW_SEC);
+  // exp に時刻のずれの許容を足した時刻（を含む秒）まで、WAG は受け付けられる。
+  // 期限の確かめと、ここで時計を読むまでの間に秒が進んでもよいよう、1 秒長く覚えておく。
+  usedJtis.set(key, options.claims.exp + WAG_DRAFT_02_CLOCK_SKEW_SEC + 1);
 }

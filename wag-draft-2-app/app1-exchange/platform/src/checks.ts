@@ -5,7 +5,7 @@
  * 本来の WIP は、ランタイムに発行関数しか渡さないので、こうした WAG は作れない。
  */
 import { SignJWT, generateKeyPair } from 'jose';
-import { decodeJwt, exchangeWag, runAgent, type AgentConfig } from './agent.js';
+import { JWT_BEARER, decodeJwt, exchangeWag, runAgent, type AgentConfig } from './agent.js';
 import type { LaunchedAgent } from './launcher.js';
 import { check, expectTokenError, type CheckResult } from './report.js';
 import { createWorkloadIdentityProvider, type WagParts, type WorkloadIdentityProvider } from './wip.js';
@@ -95,6 +95,34 @@ export async function runChecks(options: {
     await check('許可していない resource: invalid_target', async () => {
       const wag = await agent.issueWag({ audience, scope: config.scope });
       return expectTokenError(await exchange(wag, 'https://localhost:4103/admin'), 'invalid_target');
+    }),
+  );
+
+  // ここからは、「確かめること」に加えて、仕様部分の実装（invalid_scope、client_id）を確かめる。
+  results.push(
+    await check('（追加）許可していない scope: invalid_scope', async () => {
+      // 登録の方針が許可するのは tickets:read だけなので、tickets:write も主張した WAG は拒否される。
+      const wag = parts();
+      wag.claims.scope = 'tickets:read tickets:write';
+      return expectTokenError(await exchange(await wip.forChecks.sign(wag)), 'invalid_scope');
+    }),
+  );
+
+  results.push(
+    await check('（追加）client_id に意味を持たせない: 送っても無視して発行する', async () => {
+      // 仕様は client_id を求めない（draft-02 §5）。送られても、Agent を表す値は WAG の iss と sub から決まる。
+      const form = new URLSearchParams({
+        grant_type: JWT_BEARER,
+        assertion: await agent.issueWag({ audience, scope: config.scope }),
+        resource: config.resource,
+        client_id: 'some-client',
+      });
+      const response = await fetch(config.authorizationServer.tokenEndpoint, { method: 'POST', body: form });
+      const body = await response.json();
+      if (response.status !== 200) throw new Error(`${response.status} ${JSON.stringify(body)}`);
+      const { claims } = decodeJwt(body.access_token);
+      if (claims.client_id === 'some-client') throw new Error('the access token carries the client_id that was sent');
+      return `client_id=some-client を付けても 200。アクセストークンの client_id は ${claims.client_id}`;
     }),
   );
 

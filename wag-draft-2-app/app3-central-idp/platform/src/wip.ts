@@ -7,7 +7,8 @@
  */
 import { randomUUID } from 'node:crypto';
 import { Hono } from 'hono';
-import { SignJWT, exportJWK, generateKeyPair, type JWTPayload } from 'jose';
+import { SignJWT, type JWTPayload } from 'jose';
+import { loadSigningKey } from './signing-key.js';
 
 /** WAG の JOSE ヘッダーの typ（§5.1 の MUST）。この WIP は、ほかの種類の JWT にこの値を使わない。 */
 export const WAG_TYP = 'oauth-wag+jwt';
@@ -65,13 +66,14 @@ export async function createWorkloadIdentityProvider(options: {
   authorizationServers: readonly string[];
   /** WAG の有効期間（秒）。短くする（§5 の SHOULD） */
   lifetimeSeconds: number;
+  /** 署名鍵を置くファイル。次に起動したときも同じ鍵を使う（signing-key.ts）。省略すると、鍵はメモリーにだけある */
+  keyFile?: string;
 }): Promise<WorkloadIdentityProvider> {
   const { issuer, authorizationServers, lifetimeSeconds } = options;
 
-  // 流れの 1：署名用の鍵の組を作る。鍵はメモリーにだけあり、起動のたびに作り直す。
-  const { publicKey, privateKey } = await generateKeyPair('ES256');
-  const kid = `wip-key-${randomUUID()}`;
-  const jwks = { keys: [{ ...(await exportJWK(publicKey)), kid, alg: 'ES256', use: 'sig' }] };
+  // 流れの 1：署名用の鍵の組を作る（ファイルがあれば、前に作った鍵を読む）。
+  const { privateKey, publicJwk, kid } = await loadSigningKey({ alg: 'ES256', file: options.keyFile });
+  const jwks = { keys: [publicJwk] };
   const jwksUri = `${issuer}/jwks.json`;
 
   // issuer の URL 配下で、メタデータと公開鍵を公開する（§6.1）。

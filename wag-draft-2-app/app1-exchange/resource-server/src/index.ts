@@ -21,23 +21,28 @@ const AUTHORIZATION_SERVER = 'https://localhost:4102';
 const authorizationServerKeys = createRemoteJWKSet(new URL(`${AUTHORIZATION_SERVER}/.well-known/jwks.json`));
 const tickets = [{ id: 'DB-1', title: 'Migrate the orders table' }];
 
-/** アクセストークンを検証する。署名、iss、aud、期限（と typ）のどれかに落ちれば undefined を返す。 */
-async function verifyAccessToken(authorization: string | undefined): Promise<JWTPayload | undefined> {
+/**
+ * アクセストークンを検証する。署名、iss、aud、期限（と typ）を確かめる。
+ * トークンがなければ 'missing' を、どれかに落ちれば 'invalid' を返す。
+ */
+async function verifyAccessToken(authorization: string | undefined): Promise<JWTPayload | 'missing' | 'invalid'> {
   const token = authorization?.match(/^Bearer (.+)$/i)?.[1];
-  if (token === undefined) return undefined;
+  if (token === undefined) return 'missing';
   const verified = await jwtVerify(token, authorizationServerKeys, {
     issuer: AUTHORIZATION_SERVER,
     audience: RESOURCE,
     typ: 'at+jwt',
   }).catch(() => undefined);
-  return verified?.payload;
+  return verified?.payload ?? 'invalid';
 }
 
 const app = new Hono();
 
 app.post(new URL(RESOURCE).pathname, async (c) => {
   const payload = await verifyAccessToken(c.req.header('authorization'));
-  if (payload === undefined) {
+  // トークンがないときは error を付けず、無効か期限切れのときは error="invalid_token" を付ける（RFC 6750 §3.1）。
+  if (payload === 'missing') return c.json({ error: 'unauthorized' }, 401, { 'WWW-Authenticate': 'Bearer' });
+  if (payload === 'invalid') {
     return c.json({ error: 'invalid_token' }, 401, { 'WWW-Authenticate': 'Bearer error="invalid_token"' });
   }
 
@@ -54,6 +59,9 @@ app.post(new URL(RESOURCE).pathname, async (c) => {
   await server.connect(transport);
   return transport.handleRequest(c.req.raw);
 });
+
+// このサーバーはセッションも SSE のストリームも持たないので、POST 以外は 405 を返す（MCP の Streamable HTTP）。
+app.on(['GET', 'DELETE'], new URL(RESOURCE).pathname, (c) => c.body(null, 405, { Allow: 'POST' }));
 
 serve({
   fetch: app.fetch,

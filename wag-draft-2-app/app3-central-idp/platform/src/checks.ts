@@ -161,6 +161,42 @@ export async function runChecks(options: {
     }),
   );
 
+  // ここからの 2 つは、「確かめること」に加えて確かめる。
+  results.push(
+    await check('（追加）WAG が主張していない scope を、トークンリクエストで求める: invalid_scope', async () => {
+      // WAG は tickets:read だけを主張する。変換表は comments:write も許可するが、WIP が主張していない scope は出さない（draft-02 §5.1）。
+      const agent = acme.launcher.launch({ nickname: 'Scope stretcher', roles: ['databases-team'] });
+      const assertion = await agent.issueWag({ audience, scope: 'tickets:read' });
+      const response = await exchangeWag(centralIdp.tokenEndpoint, { assertion, resource: mcpX, scope: 'tickets:read comments:write' });
+      return expectTokenError(response, 'invalid_scope');
+    }),
+  );
+
+  results.push(
+    await check('（追加）JSON-RPC の batch で送っても、ツールの scope の確認を素通りしない: 403', async () => {
+      // frontend-team の X での scope は tickets:read だけ。close_ticket（tickets:write）を、配列に入れて呼ぶ。
+      const agent = acme.launcher.launch({ nickname: 'Batch sender', roles: ['frontend-team'] });
+      const token = await exchangeFor(agent, mcpX);
+      expectGranted(token);
+      const response = await fetch(mcpX, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${token.body.access_token}`,
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+        },
+        body: JSON.stringify([
+          { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'close_ticket', arguments: { ticket: 'DB-1' } } },
+        ]),
+      });
+      const challenge = response.headers.get('www-authenticate') ?? '';
+      if (response.status !== 403 || !challenge.includes('error="insufficient_scope"')) {
+        throw new Error(`X answered ${response.status} ${challenge} ${await response.text()}`);
+      }
+      return `scope「${token.body.scope}」のトークンで batch を送ると 403（WWW-Authenticate: ${challenge}）`;
+    }),
+  );
+
   results.push(
     await check('判定の記録が残る', async () => {
       const response = await admin('/admin/decisions');

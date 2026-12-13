@@ -9,7 +9,7 @@
   "scripts": {
     "start": "NODE_EXTRA_CA_CERTS=../../certs/localhost.pem tsx src/index.ts",
     "typecheck": "tsc --noEmit",
-    "generate": "maronn-oidc generate hono --enable wag-draft-02 --disable pkce,refresh-token,client-credentials,introspection,revocation,request-object,form-post-response-mode,implicit-flow,hybrid-flow --output ./src/oidc-provider --force"
+    "generate": "maronn-oidc generate hono --enable wag-draft-02 --disable pkce,refresh-token,client-credentials,introspection,revocation,request-object,form-post-response-mode,implicit-flow,hybrid-flow --output ./.generated/oidc-provider --force"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",

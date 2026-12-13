@@ -1,0 +1,2 @@
+# npm run generate の出力。src/oidc-provider と比べて、生成コードの更新を移すためだけに使う。
+.generated/

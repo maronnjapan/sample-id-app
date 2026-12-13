@@ -32,8 +32,16 @@ export async function runChecks(options: {
     await check('初回: トークンなしで 401（error なし）→ AS を見つける → 交換 → 再試行で成功', async () => {
       await lazy.callTool('whoami');
       const [first, second, third, fourth] = lazy.events;
-      expect(first?.type === 'unauthorized' && first.challenge.error === undefined, `the first event is ${JSON.stringify(first)}`);
-      expect(second?.type === 'discovered', `the second event is ${JSON.stringify(second)}`);
+      // 401 の WWW-Authenticate は、error を付けず、resource_metadata で保護リソースメタデータを案内する（RFC 6750 §3.1、RFC 9728 §5.1）。
+      expect(
+        first?.type === 'unauthorized' && first.challenge.error === undefined && first.challenge.resource_metadata !== undefined,
+        `the first event is ${JSON.stringify(first)}`,
+      );
+      // Agent は、401 が案内した URL から保護リソースメタデータを取る。
+      expect(
+        first?.type === 'unauthorized' && second?.type === 'discovered' && second.resourceMetadata === first.challenge.resource_metadata,
+        `the second event is ${JSON.stringify(second)}`,
+      );
       expect(third?.type === 'renewed' && third.reason === 'after-401', `the third event is ${JSON.stringify(third)}`);
       expect(fourth?.type === 'retried' && fourth.status === 200, `the fourth event is ${JSON.stringify(fourth)}`);
       return lazy.events.map(summarize).join(' → ');

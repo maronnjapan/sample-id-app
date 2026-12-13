@@ -30,13 +30,14 @@ const MCP_Y = 'https://localhost:4304/mcp';
 const ACME_AGENTS = [{ nickname: 'Database Migration helper', roles: ['databases-team'] }];
 
 const tls = { key: readFileSync('../../certs/localhost-key.pem'), cert: readFileSync('../../certs/localhost.pem') };
-async function startPlatform(issuer: string) {
-  const wip = await createWorkloadIdentityProvider({ issuer, authorizationServers: [CENTRAL_IDP.issuer], lifetimeSeconds: 45 });
+async function startPlatform(issuer: string, keyFile: string) {
+  // 鍵はファイルに置き、次に動かしたときも同じ鍵を使う。npm run app3:servers で起動したままの中央 IdP が、キャッシュした鍵で検証できる。
+  const wip = await createWorkloadIdentityProvider({ issuer, authorizationServers: [CENTRAL_IDP.issuer], lifetimeSeconds: 45, keyFile });
   const server = serve({ fetch: wip.routes.fetch, port: Number(new URL(issuer).port), createServer, serverOptions: tls });
   return { wip, launcher: createLauncher(wip), server };
 }
-const acme = await startPlatform(ACME_WIP);
-const globex = await startPlatform(GLOBEX_WIP);
+const acme = await startPlatform(ACME_WIP, '../../certs/app3-acme-wip-key.pem');
+const globex = await startPlatform(GLOBEX_WIP, '../../certs/app3-globex-wip-key.pem');
 
 // 流れをひととおり動かす。Agent は MCP サーバー X と Y の URL だけを知っている。
 const agent = acme.launcher.launch(ACME_AGENTS[0]);

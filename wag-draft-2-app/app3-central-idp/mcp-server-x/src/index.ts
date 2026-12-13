@@ -27,6 +27,11 @@ const TOOL_SCOPES: Record<string, string | undefined> = {
   close_ticket: 'tickets:write',
 };
 
+/** ツールに要る scope を引く。表に書いたツールだけを見る（`constructor` のような名前で、表にない値を引かない）。 */
+function requiredScope(tool: unknown): string | undefined {
+  return typeof tool === 'string' && Object.hasOwn(TOOL_SCOPES, tool) ? TOOL_SCOPES[tool] : undefined;
+}
+
 const centralIdpKeys = createRemoteJWKSet(new URL(`${CENTRAL_IDP}/.well-known/jwks.json`));
 const tickets = [{ id: 'DB-1', title: 'Migrate the orders table', status: 'open', comments: [] as { by: string; text: string }[] }];
 
@@ -75,9 +80,11 @@ app.post(new URL(RESOURCE).pathname, async (c) => {
   const granted = String(payload.scope ?? '').split(' ');
 
   // ツールを呼ぶリクエストなら、そのツールに要る scope がアクセストークンにあるかを確かめる。
-  const message = await c.req.raw.clone().json().catch(() => undefined);
-  if (message?.method === 'tools/call') {
-    const required = TOOL_SCOPES[message.params?.name];
+  // JSON-RPC の batch（配列）で送られても、中のツールの呼び出しをすべて確かめる。
+  const body = await c.req.raw.clone().json().catch(() => undefined);
+  for (const message of Array.isArray(body) ? body : [body]) {
+    if (message?.method !== 'tools/call') continue;
+    const required = requiredScope(message.params?.name);
     if (required !== undefined && !granted.includes(required)) {
       return c.json({ error: 'insufficient_scope' }, 403, {
         'WWW-Authenticate': challenge({
@@ -88,24 +95,32 @@ app.post(new URL(RESOURCE).pathname, async (c) => {
       });
     }
   }
+  // 念のため、ツールの中でも scope を確かめる。上の確認をすり抜けるリクエストがあっても、ツールは動かない。
+  const ensureScope = (tool: string): void => {
+    const required = requiredScope(tool);
+    if (required !== undefined && !granted.includes(required)) throw new Error(`insufficient_scope: the tool ${tool} needs ${required}`);
+  };
 
   const agent = String(payload.sub);
   const server = new McpServer({ name: 'tickets', version: '1.0.0' });
   server.registerTool('whoami', { description: 'Show who is calling' }, async () => ({
     content: [{ type: 'text', text: JSON.stringify({ sub: payload.sub, aud: payload.aud, scope: payload.scope }) }],
   }));
-  server.registerTool('list_tickets', { description: 'List the tickets' }, async () => ({
-    content: [{ type: 'text', text: JSON.stringify(tickets) }],
-  }));
+  server.registerTool('list_tickets', { description: 'List the tickets' }, async () => {
+    ensureScope('list_tickets');
+    return { content: [{ type: 'text', text: JSON.stringify(tickets) }] };
+  });
   server.registerTool(
     'add_comment',
     { description: 'Comment on a ticket', inputSchema: { ticket: z.string(), text: z.string() } },
     async ({ ticket, text }) => {
+      ensureScope('add_comment');
       tickets.find(({ id }) => id === ticket)?.comments.push({ by: agent, text });
       return { content: [{ type: 'text', text: JSON.stringify({ commented: ticket, by: agent }) }] };
     },
   );
   server.registerTool('close_ticket', { description: 'Close a ticket', inputSchema: { ticket: z.string() } }, async ({ ticket }) => {
+    ensureScope('close_ticket');
     const found = tickets.find(({ id }) => id === ticket);
     if (found !== undefined) found.status = 'closed';
     return { content: [{ type: 'text', text: JSON.stringify({ closed: ticket }) }] };
@@ -114,6 +129,9 @@ app.post(new URL(RESOURCE).pathname, async (c) => {
   await server.connect(transport);
   return transport.handleRequest(c.req.raw);
 });
+
+// このサーバーはセッションも SSE のストリームも持たないので、POST 以外は 405 を返す（MCP の Streamable HTTP）。
+app.on(['GET', 'DELETE'], new URL(RESOURCE).pathname, (c) => c.body(null, 405, { Allow: 'POST' }));
 
 serve({
   fetch: app.fetch,

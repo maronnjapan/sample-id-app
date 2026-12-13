@@ -26,6 +26,8 @@ const wip = await createWorkloadIdentityProvider({
   issuer: WIP_ISSUER,
   authorizationServers: [AUTHORIZATION_SERVER.issuer],
   lifetimeSeconds: WAG_LIFETIME_SECONDS,
+  // 鍵はファイルに置き、次に動かしたときも同じ鍵を使う。npm run app2:servers で起動したままの認可サーバーが、キャッシュした鍵で検証できる。
+  keyFile: '../../certs/app2-wip-key.pem',
 });
 const server = serve({
   fetch: wip.routes.fetch,

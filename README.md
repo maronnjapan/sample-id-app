@@ -89,14 +89,13 @@ WIP は、ランタイムから呼ばれる関数（WAG の発行関数）とし
 認可サーバーは、[maronn-openid-connect](https://github.com/maronnjapan/maronn-openid-connect) の CLI が生成した OpenID Provider です。
 `--enable wag-draft-02` で WAG の機能を入れ、使わない機能（リフレッシュトークン、クライアントクレデンシャルなど）は外しました。
 このサンプルで生成コードに入れた変更は、[生成コードに入れた変更](#生成コードに入れた変更)にまとめました。
+`src/oidc-provider/` は、`package.json` の CLI 0.20.0 で生成したコードです。
 認可サーバーのパッケージで `npm run generate` を実行すると、同じ生成コードを `.generated/oidc-provider/` に作ります（Git には入れない）。
+`.generated/` と `src/oidc-provider/` の違いは、[生成コードに入れた変更](#生成コードに入れた変更)だけです。
 `src/oidc-provider/` を上書きしないので、CLI を更新したときは、`.generated/` と見比べて変更を移してください。
 
 認可サーバーは、メタデータを RFC 8414 の `/.well-known/oauth-authorization-server` と、OpenID Connect Discovery の `/.well-known/openid-configuration` の両方で、同じ文書として返します。
-前者は、CLI の機能 `oauth-authorization-server-metadata`（既定で有効）が生成したエンドポイントです。
-この機能は [maronn-openid-connect#309](https://github.com/maronnjapan/maronn-openid-connect/pull/309) で足したもので、`package.json` の CLI 0.19.0 にはまだありません。
-`src/oidc-provider/` は、その PR の CLI で生成し直した差分を当てたものです。
-`npm run generate` で同じ生成コードを作るには、この機能を含む版の CLI が要ります（0.19.0 で生成すると、`features/oauth-authorization-server-metadata/` がなく、Agent は `openid-configuration` で認可サーバーを見つけます）。
+前者は、CLI 0.20.0 で足された機能 `oauth-authorization-server-metadata`（既定で有効。[maronn-openid-connect#309](https://github.com/maronnjapan/maronn-openid-connect/pull/309)）が生成したエンドポイントです。
 
 ## セットアップ
 

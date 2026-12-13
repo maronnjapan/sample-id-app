@@ -6,18 +6,18 @@
     "node": ">=22"
   },
   "workspaces": [
-    "app1-exchange/*",
-    "app2-renewal/*",
-    "app3-central-idp/*"
+    "app1-exchange-wag-and-call-mcp/*",
+    "app2-renew-token-with-new-wag/*",
+    "app3-central-idp-maps-roles-to-scopes/*"
   ],
   "scripts": {
     "certs": "mkdir -p certs && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 365 -subj /CN=localhost -addext subjectAltName=DNS:localhost -keyout certs/localhost-key.pem -out certs/localhost.pem",
-    "app1": "concurrently --kill-others --success first --names platform,as,rs \"wait-on tcp:4102 tcp:4103 && npm start --silent -w @wag-app1/platform\" \"npm start --silent -w @wag-app1/authorization-server\" \"npm start --silent -w @wag-app1/resource-server\"",
-    "app1:servers": "concurrently --names as,rs \"npm start --silent -w @wag-app1/authorization-server\" \"npm start --silent -w @wag-app1/resource-server\"",
-    "app2": "concurrently --kill-others --success first --names platform,as,rs \"wait-on tcp:4202 tcp:4203 && npm start --silent -w @wag-app2/platform\" \"npm start --silent -w @wag-app2/authorization-server\" \"npm start --silent -w @wag-app2/resource-server\"",
-    "app2:servers": "concurrently --names as,rs \"npm start --silent -w @wag-app2/authorization-server\" \"npm start --silent -w @wag-app2/resource-server\"",
-    "app3": "concurrently --kill-others --success first --names platform,idp,mcp-x,mcp-y \"wait-on tcp:4302 tcp:4303 tcp:4304 && npm start --silent -w @wag-app3/platform\" \"npm start --silent -w @wag-app3/central-idp\" \"npm start --silent -w @wag-app3/mcp-server-x\" \"npm start --silent -w @wag-app3/mcp-server-y\"",
-    "app3:servers": "concurrently --names idp,mcp-x,mcp-y \"npm start --silent -w @wag-app3/central-idp\" \"npm start --silent -w @wag-app3/mcp-server-x\" \"npm start --silent -w @wag-app3/mcp-server-y\"",
+    "app1": "concurrently --kill-others --success first --names agent-platform,as,mcp \"wait-on tcp:4102 tcp:4103 && npm start --silent -w @wag-app1/agent-platform\" \"npm start --silent -w @wag-app1/authorization-server\" \"npm start --silent -w @wag-app1/mcp-server\"",
+    "app1:servers": "concurrently --names as,mcp \"npm start --silent -w @wag-app1/authorization-server\" \"npm start --silent -w @wag-app1/mcp-server\"",
+    "app2": "concurrently --kill-others --success first --names agent-platform,as,mcp \"wait-on tcp:4202 tcp:4203 && npm start --silent -w @wag-app2/agent-platform\" \"npm start --silent -w @wag-app2/authorization-server\" \"npm start --silent -w @wag-app2/mcp-server\"",
+    "app2:servers": "concurrently --names as,mcp \"npm start --silent -w @wag-app2/authorization-server\" \"npm start --silent -w @wag-app2/mcp-server\"",
+    "app3": "concurrently --kill-others --success first --names agent-platform,idp,mcp-x,mcp-y \"wait-on tcp:4302 tcp:4303 tcp:4304 && npm start --silent -w @wag-app3/agent-platform\" \"npm start --silent -w @wag-app3/central-idp\" \"npm start --silent -w @wag-app3/mcp-server-x-tickets\" \"npm start --silent -w @wag-app3/mcp-server-y-logs\"",
+    "app3:servers": "concurrently --names idp,mcp-x,mcp-y \"npm start --silent -w @wag-app3/central-idp\" \"npm start --silent -w @wag-app3/mcp-server-x-tickets\" \"npm start --silent -w @wag-app3/mcp-server-y-logs\"",
     "typecheck": "npm run typecheck --workspaces"
   },
   "devDependencies": {

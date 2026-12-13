@@ -16,8 +16,8 @@ import { createWorkloadIdentityProvider } from './wip.js';
 
 /** WIP の issuer identifier。https の URL でなければならない（draft-02 §5.1）。 */
 const WIP_ISSUER = 'https://localhost:4101';
-/** 認可サーバー。ランチャーに設定する値（流れの 2）。 */
-const AUTHORIZATION_SERVER = { issuer: 'https://localhost:4102', tokenEndpoint: 'https://localhost:4102/token' };
+/** 認可サーバーの issuer。ランチャーに設定する値（流れの 2）。トークンエンドポイントは、Agent がメタデータから見つける。 */
+const AUTHORIZATION_SERVER = { issuer: 'https://localhost:4102' };
 /** リソースサーバー（MCP サーバー）。 */
 const RESOURCE = 'https://localhost:4103/mcp';
 
@@ -46,9 +46,16 @@ const launcher = createLauncher(wip);
 const agent = launcher.launch({ nickname: 'Ticket triage' });
 show('ランチャー：Agent を作った', { sub: agent.sub, nickname: agent.nickname });
 
-// 流れの 5〜8：Agent のランタイムが、WAG を作り、アクセストークンに引き換え、MCP サーバーを呼ぶ。
+// 流れの 5〜9：Agent のランタイムが、認可サーバーを見つけ、WAG を作り、アクセストークンに引き換え、MCP サーバーを呼ぶ。
 const config: AgentConfig = { authorizationServer: AUTHORIZATION_SERVER, resource: RESOURCE, scope: 'tickets:read' };
-const { wag, token, whoami, tickets } = await runAgent(agent, config);
+const { authorizationServer, wag, token, whoami, tickets } = await runAgent(agent, config);
+show('Agent：認可サーバーのメタデータ', {
+  url: authorizationServer.metadataUrl,
+  issuer: authorizationServer.metadata.issuer,
+  token_endpoint: authorizationServer.tokenEndpoint,
+  grant_types_supported: authorizationServer.metadata.grant_types_supported,
+  authorization_grant_profiles_supported: authorizationServer.metadata.authorization_grant_profiles_supported,
+});
 show('Agent：発行関数で作った WAG', decodeJwt(wag));
 show('Agent：トークンエンドポイントの応答（access_token は復号して表示）', {
   status: token.status,

@@ -1,8 +1,8 @@
 {
-  "name": "@wag-app3/platform",
+  "name": "@wag-app2/agent-platform",
   "private": true,
   "type": "module",
-  "description": "アプリ③のプラットフォーム（2 つの issuer）。Agent ごとにロールを設定する",
+  "description": "アプリ②のプラットフォーム。アクセストークンが切れたら WAG を作り直す Agent を動かす",
   "engines": {
     "node": ">=22"
   },

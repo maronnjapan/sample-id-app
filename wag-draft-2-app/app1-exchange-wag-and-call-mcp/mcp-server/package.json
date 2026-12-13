@@ -1,8 +1,8 @@
 {
-  "name": "@wag-app3/mcp-server-y",
+  "name": "@wag-app1/mcp-server",
   "private": true,
   "type": "module",
-  "description": "アプリ③の MCP サーバー Y（ログ）",
+  "description": "アプリ①のリソースサーバー（MCP サーバー）",
   "engines": {
     "node": ">=22"
   },

@@ -5,7 +5,7 @@
  * 本来の WIP は、ランタイムに発行関数しか渡さないので、こうした WAG は作れない。
  */
 import { SignJWT, generateKeyPair } from 'jose';
-import { JWT_BEARER, decodeJwt, exchangeWag, runAgent, type AgentConfig } from './agent.js';
+import { JWT_BEARER, decodeJwt, discoverAuthorizationServer, exchangeWag, runAgent, type AgentConfig } from './agent.js';
 import type { LaunchedAgent } from './launcher.js';
 import { check, expectTokenError, type CheckResult } from './report.js';
 import { createWorkloadIdentityProvider, type WagParts, type WorkloadIdentityProvider } from './wip.js';
@@ -17,8 +17,8 @@ export async function runChecks(options: {
 }): Promise<CheckResult[]> {
   const { wip, agent, config } = options;
   const audience = config.authorizationServer.issuer;
-  const exchange = (assertion: string, resource = config.resource) =>
-    exchangeWag(config.authorizationServer.tokenEndpoint, { assertion, resource });
+  const { tokenEndpoint } = await discoverAuthorizationServer(audience);
+  const exchange = (assertion: string, resource = config.resource) => exchangeWag(tokenEndpoint, { assertion, resource });
   /** この Agent に正しく発行される WAG と同じヘッダーとクレーム。書き換えてから署名する。 */
   const parts = (): WagParts => wip.forChecks.build(agent, { audience, scope: config.scope });
   const results: CheckResult[] = [];
@@ -117,7 +117,7 @@ export async function runChecks(options: {
         resource: config.resource,
         client_id: 'some-client',
       });
-      const response = await fetch(config.authorizationServer.tokenEndpoint, { method: 'POST', body: form });
+      const response = await fetch(tokenEndpoint, { method: 'POST', body: form });
       const body = await response.json();
       if (response.status !== 200) throw new Error(`${response.status} ${JSON.stringify(body)}`);
       const { claims } = decodeJwt(body.access_token);

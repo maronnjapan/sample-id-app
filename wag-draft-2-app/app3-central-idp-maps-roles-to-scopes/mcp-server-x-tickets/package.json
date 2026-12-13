@@ -1,5 +1,5 @@
 {
-  "name": "@wag-app3/mcp-server-x",
+  "name": "@wag-app3/mcp-server-x-tickets",
   "private": true,
   "type": "module",
   "description": "アプリ③の MCP サーバー X（チケット）",

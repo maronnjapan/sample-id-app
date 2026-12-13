@@ -46,13 +46,15 @@ export function parseBearerChallenge(header: string | null): Record<string, stri
 /**
  * 認可サーバーのメタデータを取る。
  *
- * MCP の Authorization が挙げる順に、RFC 8414 のメタデータ、OpenID Connect Discovery のメタデータを試し、最初に取れたものを返す。
+ * MCP の Authorization が挙げる順に、RFC 8414 のメタデータ（issuer のホストとパスの間に /.well-known/oauth-authorization-server を入れた URL、RFC 8414 §3）、
+ * OpenID Connect Discovery のメタデータを試し、最初に取れたものを返す。
  */
 export async function fetchAuthorizationServerMetadata(
   issuer: string,
 ): Promise<{ url: string; metadata: Record<string, any> }> {
   const { origin, pathname } = new URL(issuer);
-  const path = pathname === '/' ? '' : pathname;
+  // issuer のパスの末尾の / は、well-known の文字列を入れる前に除く（RFC 8414 §3.1）。
+  const path = pathname.replace(/\/$/, '');
   const candidates = [
     `${origin}/.well-known/oauth-authorization-server${path}`,
     `${origin}/.well-known/openid-configuration${path}`,

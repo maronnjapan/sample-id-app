@@ -1,8 +1,8 @@
 {
-  "name": "@wag-app2/resource-server",
+  "name": "@wag-app3/mcp-server-y-logs",
   "private": true,
   "type": "module",
-  "description": "アプリ②のリソースサーバー（MCP サーバー）。401 と保護リソースメタデータで認可サーバーを案内する",
+  "description": "アプリ③の MCP サーバー Y（ログ）",
   "engines": {
     "node": ">=22"
   },

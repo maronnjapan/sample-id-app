@@ -41,9 +41,10 @@ const app = new Hono();
 app.post(new URL(RESOURCE).pathname, async (c) => {
   const payload = await verifyAccessToken(c.req.header('authorization'));
   // トークンがないときは error を付けず、無効か期限切れのときは error="invalid_token" を付ける（RFC 6750 §3.1）。
-  if (payload === 'missing') return c.json({ error: 'unauthorized' }, 401, { 'WWW-Authenticate': 'Bearer' });
+  // Bearer のあとには auth-param が一つ以上要る（RFC 6750 §3 の MUST）ので、どちらにも realm を付ける。
+  if (payload === 'missing') return c.json({ error: 'unauthorized' }, 401, { 'WWW-Authenticate': `Bearer realm="${RESOURCE}"` });
   if (payload === 'invalid') {
-    return c.json({ error: 'invalid_token' }, 401, { 'WWW-Authenticate': 'Bearer error="invalid_token"' });
+    return c.json({ error: 'invalid_token' }, 401, { 'WWW-Authenticate': `Bearer realm="${RESOURCE}", error="invalid_token"` });
   }
 
   // リクエストごとに MCP サーバーを作る（セッションを持たない）。

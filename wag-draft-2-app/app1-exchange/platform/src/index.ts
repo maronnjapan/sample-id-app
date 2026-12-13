@@ -21,6 +21,9 @@ const AUTHORIZATION_SERVER = { issuer: 'https://localhost:4102', tokenEndpoint: 
 /** リソースサーバー（MCP サーバー）。 */
 const RESOURCE = 'https://localhost:4103/mcp';
 
+// HTTPS の証明書（npm run certs が作る）。署名鍵より先に読み、証明書がなければここで止まる。
+const tls = { key: readFileSync('../../certs/localhost-key.pem'), cert: readFileSync('../../certs/localhost.pem') };
+
 // 流れの 1、2：署名用の鍵を作り、WAG を発行してよい認可サーバーの issuer を設定する。
 // WAG の有効期間は、Anthropic の実装例と同じく短く（45 秒）する（§5 の SHOULD）。
 const wip = await createWorkloadIdentityProvider({
@@ -34,7 +37,7 @@ const server = serve({
   fetch: wip.routes.fetch,
   port: Number(new URL(WIP_ISSUER).port),
   createServer,
-  serverOptions: { key: readFileSync('../../certs/localhost-key.pem'), cert: readFileSync('../../certs/localhost.pem') },
+  serverOptions: tls,
 });
 show('WIP', { issuer: wip.issuer, openid_configuration: `${WIP_ISSUER}/.well-known/openid-configuration`, jwks_uri: wip.jwksUri });
 

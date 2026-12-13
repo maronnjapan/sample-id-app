@@ -40,7 +40,7 @@ export function setAgentPermissions(registration: WagDraft02Registration, sub: s
  * 2. その Agent に、そのリソースで許可する scope を決める。個別設定があればそれを、なければ変換表を使う。
  *    変換表では、WAG の roles のうち表にある値について、そのリソースの scope を合わせる。表にない値は無視する。
  * 3. 許可する scope がなければ、そのリソースを拒否する（invalid_target、draft-02 §7）。
- * 4. トークンリクエストの scope に、WAG が主張していない値があれば、invalid_scope で拒否する（draft-02 §5.1、§7）。
+ * 4. WAG が scope を主張していて、トークンリクエストの scope にそこにない値があれば、invalid_scope で拒否する（draft-02 §5.1、§7）。
  * 5. 求められた scope（トークンリクエストの scope、なければ WAG の scope）のうち、許可した分だけを発行する。
  *    どちらもなければ、許可した scope をすべて発行する。
  *    許可した分が一つもなければ、invalid_scope で拒否する（draft-02 §7）。
@@ -78,11 +78,13 @@ export function decideCentralIdpGrant(options: {
     );
   }
 
-  // トークンリクエストの scope は、WAG が主張した scope の中からだけ選べる（draft-02 §5.1。生成物の resolveWagDraft02Scope と同じ）。
+  // WAG が scope を主張していれば、トークンリクエストの scope は、その中からだけ選べる（draft-02 §5.1。生成物の resolveWagDraft02Scope と同じ）。
   // WIP が主張していない scope を求められたら、プラットフォームが対処すべき invalid_scope で拒否する。
-  const asserted = splitScope(claims.scope);
+  // WAG に scope がなければ、WIP は何も主張していないので、トークンリクエストの scope を許可した分に絞る（ここは生成物と違う）。
+  const assertedList = splitScope(claims.scope);
+  const asserted = assertedList.length > 0 ? assertedList : undefined;
   const fromRequest = splitScope(options.scope);
-  const notAsserted = fromRequest.filter((value) => !asserted.includes(value));
+  const notAsserted = asserted === undefined ? [] : fromRequest.filter((value) => !asserted.includes(value));
   if (notAsserted.length > 0) {
     throw Object.assign(
       new WagDraft02Error('invalid_scope', 'platform', `the assertion does not assert the requested scope: ${notAsserted.join(' ')}`),
@@ -90,7 +92,7 @@ export function decideCentralIdpGrant(options: {
     );
   }
 
-  const requested = fromRequest.length > 0 ? fromRequest : asserted;
+  const requested = fromRequest.length > 0 ? fromRequest : (asserted ?? []);
   const scope = requested.length === 0 ? [...permitted] : [...new Set(requested.filter((value) => permitted.includes(value)))];
   if (scope.length === 0) {
     throw Object.assign(

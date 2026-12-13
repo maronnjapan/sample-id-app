@@ -22,6 +22,9 @@ const RESOURCE = 'https://localhost:4203/mcp';
 /** WAG の有効期間（秒）。期限切れを短い時間で見られるよう、アプリ①より短くした。 */
 const WAG_LIFETIME_SECONDS = 10;
 
+// HTTPS の証明書（npm run certs が作る）。署名鍵より先に読み、証明書がなければここで止まる。
+const tls = { key: readFileSync('../../certs/localhost-key.pem'), cert: readFileSync('../../certs/localhost.pem') };
+
 const wip = await createWorkloadIdentityProvider({
   issuer: WIP_ISSUER,
   authorizationServers: [AUTHORIZATION_SERVER.issuer],
@@ -33,7 +36,7 @@ const server = serve({
   fetch: wip.routes.fetch,
   port: Number(new URL(WIP_ISSUER).port),
   createServer,
-  serverOptions: { key: readFileSync('../../certs/localhost-key.pem'), cert: readFileSync('../../certs/localhost.pem') },
+  serverOptions: tls,
 });
 
 const launcher = createLauncher(wip);

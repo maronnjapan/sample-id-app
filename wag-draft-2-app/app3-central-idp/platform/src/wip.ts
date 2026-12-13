@@ -2,7 +2,7 @@
  * Workload Identity Provider（WIP）と、WAG の発行関数（draft-02 §2、§5、§5.1、§6.1）。
  *
  * プラットフォームの一部で、Agent のランタイムから呼ばれる関数として WAG を発行する。
- * 署名鍵（ES256）はこのモジュールの中にだけあり、Agent には渡さない。
+ * 署名鍵（ES256）は WIP だけが使う（certs/ の PEM から読み、このモジュールの中に持つ）。Agent には渡さない。
  * 公開鍵は、issuer の URL 配下で、openid-configuration と JWK Set として公開する。
  */
 import { randomUUID } from 'node:crypto';

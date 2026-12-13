@@ -1,8 +1,8 @@
 /**
  * アプリ①の認可サーバー。
  *
- * `oidc-provider/` は `npm run generate`（`maronn-oidc generate hono --enable wag-draft-02 ...`）の生成物で、
- * WAG の検証とアクセストークンの発行はその中にある。
+ * `oidc-provider/` は CLI（`maronn-oidc generate hono --enable wag-draft-02 ...`）の生成物で、WAG の検証とアクセストークンの発行はその中にある。
+ * `npm run generate` は、同じ生成物を `.generated/oidc-provider/` に作る（`oidc-provider/` は上書きしない）。
  * このファイルは、WIP の事前登録（流れの 3）をして、生成物を起動する。
  * 生成物に手を入れたのは、jti の再提示を拒否する 1 か所だけである（src/replay.ts）。
  */
@@ -31,6 +31,9 @@ wagDraft02Config.registrations.push({
   permissions: () => ({ scopes: ['tickets:read'], resources: [RESOURCE] }),
 });
 
+// HTTPS の証明書（npm run certs が作る）。署名鍵より先に読み、証明書がなければここで止まる。
+const tls = { key: readFileSync('../../certs/localhost-key.pem'), cert: readFileSync('../../certs/localhost.pem') };
+
 // アクセストークンに署名する鍵。ファイルに置き、次に起動したときも同じ鍵を使う（src/signing-key.ts）。
 // 起動したままのリソースサーバーが、キャッシュした鍵で検証できる。本番向けの鍵の管理は扱わない。
 const { privateKey, publicJwk, kid } = await loadSigningKey({ alg: 'RS256', file: '../../certs/app1-as-key.pem' });
@@ -47,6 +50,6 @@ serve({
   fetch: app.fetch,
   port: Number(new URL(AUTHORIZATION_SERVER).port),
   createServer,
-  serverOptions: { key: readFileSync('../../certs/localhost-key.pem'), cert: readFileSync('../../certs/localhost.pem') },
+  serverOptions: tls,
 });
 console.log(`authorization server: ${AUTHORIZATION_SERVER}`);

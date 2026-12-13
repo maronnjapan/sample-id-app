@@ -52,6 +52,9 @@ wagDraft02Config.registrations.push(
   },
 );
 
+// HTTPS の証明書（npm run certs が作る）。署名鍵より先に読み、証明書がなければここで止まる。
+const tls = { key: readFileSync('../../certs/localhost-key.pem'), cert: readFileSync('../../certs/localhost.pem') };
+
 // アクセストークンに署名する鍵。ファイルに置き、次に起動したときも同じ鍵を使う（src/signing-key.ts）。
 // 起動したままのリソースサーバーが、キャッシュした鍵で検証できる。本番向けの鍵の管理は扱わない。
 const { privateKey, publicJwk, kid } = await loadSigningKey({ alg: 'RS256', file: '../../certs/app3-central-idp-key.pem' });
@@ -95,6 +98,6 @@ serve({
   fetch: app.fetch,
   port: Number(new URL(CENTRAL_IDP).port),
   createServer,
-  serverOptions: { key: readFileSync('../../certs/localhost-key.pem'), cert: readFileSync('../../certs/localhost.pem') },
+  serverOptions: tls,
 });
 console.log(`central IdP: ${CENTRAL_IDP}`);

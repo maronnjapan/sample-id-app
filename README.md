@@ -51,7 +51,7 @@ wag-draft-2-app/
 | ③ | MCP サーバー Y | `https://localhost:4304/mcp` |
 | ③ | WIP Globex（platform の中） | `https://localhost:4305` |
 
-アプリ①はポート 4109、アプリ③はポート 4309 も、確かめることの中だけで使います（認可サーバーに登録していない WIP）。
+確かめることの「未登録の iss」では、認可サーバーに登録していない issuer（アプリ①は `https://localhost:4109`、アプリ③は `https://localhost:4309`）の名前で WAG を作ります。このポートでは何も待ち受けません。
 
 プラットフォームのパッケージ（`platform/`）は、WIP、ランチャー、Agent のランタイムを一つのプロセスに入れています。
 WIP は、ランタイムから呼ばれる関数（WAG の発行関数）として WAG を発行し、issuer の URL の下で openid-configuration と JWK Set を HTTPS で公開します。
@@ -70,7 +70,7 @@ WIP は、ランタイムから呼ばれる関数（WAG の発行関数）とし
 - Node.js 22 以上（npm を含む）
 - `openssl`（証明書を作るため）
 - macOS か Linux のシェル（`npm` のスクリプトが `VAR=value コマンド` の形を使うため。Windows では WSL を使う）
-- 空いているポート 4101〜4103、4109、4201〜4203、4301〜4305、4309
+- 空いているポート 4101〜4103、4201〜4203、4301〜4305
 
 ### 依存と証明書の準備
 
@@ -99,7 +99,8 @@ WAG の `iss` は https の URL でなければならない（§5.1）ので、�
 
 WIP と認可サーバーは、署名鍵を初めて起動したときに作り、`certs/` に PEM で保存します（`app1-wip-key.pem`、`app1-as-key.pem` など）。
 次に起動したときも同じ鍵を使い、`kid` は公開鍵の JWK Thumbprint（RFC 7638）です。
-起動したままの認可サーバーは WIP の JWK Set を、MCP サーバーは認可サーバーの JWK Set をキャッシュするので、起動のたびに鍵を作り直すと、相手が古い鍵で検証して失敗するからです。
+起動したままの認可サーバーは WIP の JWK Set を 5 分キャッシュし、知らない `kid` でも取り直さないので、WIP が起動のたびに鍵を作り直すと、認可サーバーが検証に失敗するからです。
+MCP サーバー（jose の `createRemoteJWKSet`）は知らない `kid` なら取り直しますが、前回の取得から 30 秒は取り直さないので、認可サーバーの鍵も同じように保存します。
 鍵を作り直したいときは、サーバーを止めて `certs/` の `*-key.pem`（`localhost-key.pem` 以外）を消します。
 
 型の検査は `npm run typecheck` で、10 個のパッケージをまとめて実行できます。
@@ -150,7 +151,7 @@ cd app1-exchange/platform && npm start
 | `fetch failed` と `self-signed certificate` が出る | `NODE_EXTRA_CA_CERTS` が付いていない。パッケージは `npm start` で起動する。 |
 | `:servers` で起動したまま WIP の鍵（`*-wip-key.pem`）を消したあと、トークンの交換が `invalid_grant`（`the assertion signature cannot be verified ...`）になる | 認可サーバーは WIP の JWK Set を 5 分キャッシュし、知らない `kid` でも取り直さない。認可サーバーも起動し直す。 |
 
-## アプリ①：WAG を交換してリソースサーバーを呼ぶ
+## アプリ① WAG を交換してリソースサーバーを呼ぶ
 
 ### 流れ
 
@@ -162,7 +163,7 @@ sequenceDiagram
     participant Agent as Agent（ランタイム）
     participant AS as 認可サーバー（4102）
     participant RS as MCP サーバー（4103）
-    Note over WIP: 起動時に署名用の鍵（ES256）を作る
+    Note over WIP: 署名用の鍵（ES256）を certs/ から読む（なければ作って保存する）
     Note over AS: 起動時に WIP を登録する（issuer と jwks_uri）
     Launcher->>Agent: Agent を作り、sub（agent/UUID）を割り当てる
     Agent->>WIP: 発行関数を呼ぶ（aud は認可サーバー、scope）
@@ -176,10 +177,10 @@ sequenceDiagram
 ```
 
 - **ランチャー**（[`launcher.ts`](./wag-draft-2-app/app1-exchange/platform/src/launcher.ts)）：Agent を作るたびに `agent/<UUID>` を割り当て、割り当てた値を二度と使いません（§4）。
-- **WAG の発行関数**（[`wip.ts`](./wag-draft-2-app/app1-exchange/platform/src/wip.ts)）：鍵はこの関数の中にだけあり、Agent には渡しません。ランチャーに設定した認可サーバーにだけ WAG を発行します。
+- **WAG の発行関数**（[`wip.ts`](./wag-draft-2-app/app1-exchange/platform/src/wip.ts)）：署名鍵は WIP だけが使い（`certs/app1-wip-key.pem` から読む）、Agent には渡しません。ランチャーに設定した認可サーバーにだけ WAG を発行します。
 - **Agent**（[`agent.ts`](./wag-draft-2-app/app1-exchange/platform/src/agent.ts)）：MCP サーバーを呼ぶ前に WAG を作り、`grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`、`assertion`、`resource` でトークンエンドポイントに出します。`client_id` もクライアント認証も送りません（§5）。
 - **認可サーバー**（[`index.ts`](./wag-draft-2-app/app1-exchange/authorization-server/src/index.ts)）：WIP を設定で登録します（§6。登録の方法は仕様が決めていない）。WAG の `iss` に一致する登録の `jwks_uri` の鍵でだけ署名を確かめ（§6.1）、`typ`、`aud`、期限を確かめて、登録の方針が許可する範囲でアクセストークンを発行します。
-- **MCP サーバー**（[`index.ts`](./wag-draft-2-app/app1-exchange/resource-server/src/index.ts)）：認可サーバーの JWK Set で署名を確かめ、`iss`、`aud`、期限、`typ`（`at+jwt`）を確かめます。WAG も WIP も知りません。トークンがなければ `WWW-Authenticate: Bearer` だけを、検証に落ちれば `error="invalid_token"` を付けた 401 を返します（RFC 6750 §3.1）。
+- **MCP サーバー**（[`index.ts`](./wag-draft-2-app/app1-exchange/resource-server/src/index.ts)）：認可サーバーの JWK Set で署名を確かめ、`iss`、`aud`、期限、`typ`（`at+jwt`）を確かめます。WAG も WIP も知りません。トークンがなければ `WWW-Authenticate: Bearer realm="…"`（`error` なし）を、検証に落ちれば `error="invalid_token"` も付けた 401 を返します（RFC 6750 §3、§3.1）。
 
 WAG の中身は次のとおりです（`npm run app1` の表示から）。
 
@@ -248,7 +249,7 @@ claims: {
 
 `error_description` は、誰が対処すべきか（認可サーバーの管理者か、プラットフォームか）で始まります（§7）。
 
-## アプリ②：アクセストークンが切れたら WAG を作り直す
+## アプリ② アクセストークンが切れたら WAG を作り直す
 
 ### 流れ
 
@@ -298,7 +299,7 @@ sequenceDiagram
 | 期限前の作り直し | 残りが 2 秒を切ったら作り直す Agent で、期限の 1.5 秒前に呼ぶ | 呼ぶ前に作り直し、401 が出ない |
 | WAG 切れ | 作ってから 71 秒たった WAG を交換する | 400 `invalid_grant` |
 
-WAG の有効期間は 10 秒ですが、認可サーバーは時刻のずれを 60 秒まで許すので、WAG が拒否されるのは `exp` の 60 秒後からです。
+WAG の有効期間は 10 秒ですが、認可サーバーは時刻のずれを 60 秒まで許すので、WAG が拒否されるのは `exp` から 60 秒を過ぎてから（`exp` の 61 秒後から）です。
 そのため「WAG 切れ」は、WAG を作ってから 10 + 60 + 1 = 71 秒待って交換します（待つ間に、ほかの 3 件を確かめます）。
 
 ```text
@@ -320,7 +321,7 @@ WAG の有効期間は 10 秒ですが、認可サーバーは時刻のずれを
 4/4 件が期待どおり
 ```
 
-## アプリ③：中央 IdP がロールを MCP サーバーと scope に変換する
+## アプリ③ 中央 IdP がロールを MCP サーバーと scope に変換する
 
 ### 流れ
 
@@ -353,6 +354,9 @@ sequenceDiagram
     Agent->>Y: 再試行 → 200
 ```
 
+- **ランチャー**（[`launcher.ts`](./wag-draft-2-app/app3-central-idp/platform/src/launcher.ts)）：Agent ごとにロールを設定で持ちます（[`index.ts`](./wag-draft-2-app/app3-central-idp/platform/src/index.ts) の `ACME_AGENTS`）。WIP（[`wip.ts`](./wag-draft-2-app/app3-central-idp/platform/src/wip.ts)）が、それを WAG の `roles` クレームに入れます。`roles` は仕様が意味を定めないクレームで（§5.1 は追加のクレームを許す）、名前は §6.2.1 の例に合わせました。ロールそのものの定義は扱いません。
+- **Agent**（[`agent.ts`](./wag-draft-2-app/app3-central-idp/platform/src/agent.ts)）：アプリ②の Agent に、確かめた認可サーバーの情報を MCP サーバーの間で共有する仕組みを足しました。Y の保護リソースメタデータが案内する認可サーバーが確かめ済みなら、メタデータを取り直しません。
+
 アクセストークンの `aud` は MCP サーバー一つだけなので、Agent は MCP サーバーごとにアクセストークンを持ちます。
 jti の再提示を拒否するので、MCP サーバーごとに新しい WAG を作ります。
 
@@ -370,7 +374,7 @@ jti の再提示を拒否するので、MCP サーバーごとに新しい WAG �
 2. その Agent（登録と `sub` の組）に個別設定があれば、それを使い、変換表は見ません。管理者は `PUT /admin/agent-permissions` で個別設定を入れます。
 3. 個別設定がなければ、WAG の `roles` のうち、その登録の変換表にある値について、そのリソースの scope を合わせます。表にない値は無視します。
 4. そのリソースで許可する scope がなければ、`invalid_target` で拒否します。
-5. トークンリクエストの `scope` に、WAG が主張していない値があれば、`invalid_scope` で拒否します。WAG の `scope` は、WIP がそのリクエストに主張するもので（§5.1）、生成コードの照合も同じ扱いです。
+5. WAG が `scope` を主張していて、トークンリクエストの `scope` にそこにない値があれば、`invalid_scope` で拒否します。WAG の `scope` は、WIP がそのリクエストに主張するもので（§5.1）、生成コードの照合も同じ扱いです。WAG に `scope` がなければ、トークンリクエストの `scope` を次の 6. で絞ります（生成コードは、この場合も `invalid_scope` にする）。
 6. 求められた scope（トークンリクエストの `scope`、なければ WAG の `scope`）のうち、許可した分だけを発行します（§5.1 の MAY）。求められていなければ、許可した分をすべて発行します。許可した分が一つもなければ `invalid_scope` で拒否します。
 
 ロールの値は、それを出した WIP の中でだけ意味を持つので、変換表は登録ごとに持ちます（§6.2）。

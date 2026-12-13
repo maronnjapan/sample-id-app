@@ -11,6 +11,7 @@
     "formPostResponseMode": false,
     "implicitFlow": false,
     "hybridFlow": false,
+    "oauthAuthorizationServerMetadata": true,
     "par": false,
     "tokenExchange": false,
     "jarm": false,

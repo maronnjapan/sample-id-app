@@ -8,8 +8,10 @@
  * its steps in the endpoint.ts files (with the edges to and from them).
  */
 import type { Feature } from './feature.js';
+import { oauthAuthorizationServerMetadata } from './oauth-authorization-server-metadata/feature.js';
 import { wagDraft02 } from './wag-draft-02/feature.js';
 
 export const features: readonly Feature[] = [
+  oauthAuthorizationServerMetadata,
   wagDraft02,
 ];

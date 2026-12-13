@@ -43,9 +43,11 @@ export interface FeatureRoute {
   subpaths?: Readonly<Record<string, readonly string[]>>;
   /**
    * 'protected': the CORS policy of the token endpoint (the origins of
-   * OidcProviderOptions.corsOrigins). Leave it out for a browser-facing page.
+   * OidcProviderOptions.corsOrigins). 'public': the CORS policy of the
+   * discovery document and the JWKS (every origin may GET it). Leave it out
+   * for a browser-facing page.
    */
-  cors?: 'protected';
+  cors?: 'protected' | 'public';
 }
 
 /** What a context hook can read while the provider builds its dependencies. */

@@ -18,7 +18,9 @@ Agent が Workload Authorization Grant（以下 WAG）を作り、認可サー�
 
 Agent が最初に知っているのは、ランチャーが設定した認可サーバーの issuer（`https://localhost:4102`）と、MCP サーバーの URL だけです。
 トークンエンドポイントは、認可サーバーのメタデータから見つけます。
-メタデータは、RFC 8414 の `/.well-known/oauth-authorization-server` を先に試し、なければ OpenID Connect Discovery の `/.well-known/openid-configuration` を使います。
+メタデータは、RFC 8414 の `/.well-known/oauth-authorization-server` から取ります。
+認可サーバーは、CLI の機能 `oauth-authorization-server-metadata` で、このパスに `openid-configuration` と同じ文書を返すので、Agent はここで見つけます。
+MCP の Authorization は、クライアントに RFC 8414 と OpenID Connect Discovery の両方への対応を求めるので、このパスがない認可サーバーに向けて、`/.well-known/openid-configuration` も続けて試します（このサンプルの認可サーバーでは、そこまで進みません）。
 メタデータの `issuer` が設定した issuer と同じか（RFC 8414 §3.3）、`authorization_grant_profiles_supported` に WAG のプロファイルが、`grant_types_supported` に jwt-bearer があるか（§8）を確かめてから使います。
 
 トークンリクエストには、`grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`、`assertion`（WAG）、`resource`（MCP サーバー）だけを入れ、`client_id` もクライアント認証も送りません（§5）。
@@ -40,8 +42,8 @@ sequenceDiagram
     Note over WIP: 署名用の鍵（ES256）を certs/ から読む（なければ作って保存する）
     Note over AS: 起動時に WIP を登録する（issuer と jwks_uri）
     Launcher->>Agent: Agent を作り、sub（agent/UUID）と認可サーバーの issuer を設定する
-    Agent->>AS: GET /.well-known/oauth-authorization-server（なければ openid-configuration）
-    AS-->>Agent: issuer、token_endpoint、authorization_grant_profiles_supported
+    Agent->>AS: GET /.well-known/oauth-authorization-server（RFC 8414）
+    AS-->>Agent: issuer、token_endpoint、grant_types_supported、authorization_grant_profiles_supported
     Note over Agent: issuer が同じか、WAG と jwt-bearer に対応するかを確かめる
     Agent->>WIP: 発行関数を呼ぶ（aud は認可サーバー、scope）
     WIP-->>Agent: WAG（typ は oauth-wag+jwt）

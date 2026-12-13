@@ -5,6 +5,8 @@
  * `npm run generate` は、同じ生成物を `.generated/oidc-provider/` に作る（`oidc-provider/` は上書きしない）。
  * このファイルは、WIP の事前登録（流れの 3）をして、生成物を起動する。
  * 生成物に手を入れたのは、jti の再提示を拒否する 1 か所だけである（src/replay.ts）。
+ * メタデータは、生成物が /.well-known/oauth-authorization-server（RFC 8414、機能 oauth-authorization-server-metadata）と
+ * /.well-known/openid-configuration の両方で、同じ文書を公開する。
  */
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:https';

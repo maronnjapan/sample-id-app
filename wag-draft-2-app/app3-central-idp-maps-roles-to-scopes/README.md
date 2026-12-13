@@ -17,7 +17,7 @@ MCP サーバーごとに認可サーバーを持たず、中央 IdP が、ど�
 | MCP サーバー Y（ログ） | [`mcp-server-y-logs/`](./mcp-server-y-logs/) | `https://localhost:4304/mcp` | X と同じ形で、ログのツールを出す |
 
 MCP サーバー X と Y は、保護リソースメタデータの `authorization_servers` に中央 IdP だけを書きます。
-Agent の見つけ方と作り直し方は、アプリ②と同じです（認可サーバーのメタデータは、RFC 8414 の `/.well-known/oauth-authorization-server` を先に試し、なければ `/.well-known/openid-configuration` を使う）。
+Agent の見つけ方と作り直し方は、アプリ②と同じです（認可サーバーのメタデータは、RFC 8414 の `/.well-known/oauth-authorization-server` を先に試し、なければ `/.well-known/openid-configuration` を使う。中央 IdP は前者で返す）。
 アプリ②の Agent に、確かめた認可サーバーの情報を MCP サーバーの間で共有する仕組みを足したので、Y が案内する中央 IdP が確かめ済みなら、メタデータを取り直しません。
 
 ロールは、ランチャーが Agent ごとに設定で持ちます（[`agent-platform/src/index.ts`](./agent-platform/src/index.ts) の `ACME_AGENTS`）。
@@ -41,7 +41,7 @@ sequenceDiagram
     X-->>Agent: 401（resource_metadata）
     Agent->>X: GET /.well-known/oauth-protected-resource/mcp
     X-->>Agent: authorization_servers は中央 IdP
-    Agent->>IdP: GET /.well-known/oauth-authorization-server（なければ openid-configuration）
+    Agent->>IdP: GET /.well-known/oauth-authorization-server（RFC 8414）
     IdP-->>Agent: issuer、token_endpoint、authorization_grant_profiles_supported
     Agent->>WIP: 発行関数を呼ぶ（WAG に roles が入る）
     Agent->>IdP: POST /token（resource は X）

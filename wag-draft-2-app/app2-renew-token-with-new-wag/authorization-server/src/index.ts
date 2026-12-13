@@ -2,7 +2,7 @@
  * アプリ②の認可サーバー。
  *
  * アプリ①の認可サーバーと同じ生成物で、変えたのは値だけである。
- * - メタデータ（/.well-known/openid-configuration）は、生成物がそのまま公開する。
+ * - メタデータは、生成物が /.well-known/oauth-authorization-server（RFC 8414）と /.well-known/openid-configuration の両方で、同じ文書をそのまま公開する。
  *   authorization_grant_profiles_supported に urn:ietf:params:oauth:grant-profile:wag を、
  *   grant_types_supported に urn:ietf:params:oauth:grant-type:jwt-bearer を載せる（draft-02 §8）。
  * - アクセストークンが切れたあとの動きを短い時間で見られるよう、アクセストークンの有効期間を 5 秒にした。

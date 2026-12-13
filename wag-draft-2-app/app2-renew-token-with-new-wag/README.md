@@ -24,7 +24,7 @@ Agent は、MCP の SDK に渡す `fetch` の中で、アクセストークン�
 
 1. 401 の `resource_metadata` から、保護リソースメタデータを取り、`authorization_servers` の認可サーバーを見つける。
 2. 見つけた認可サーバーが、ランチャーに設定したもの（信頼してよいもの）かを確かめる。
-3. 認可サーバーのメタデータを取る。MCP の Authorization が挙げる順に、RFC 8414 の `/.well-known/oauth-authorization-server`、OpenID Connect Discovery の `/.well-known/openid-configuration` を試す。
+3. 認可サーバーのメタデータを取る。MCP の Authorization が挙げる順に、RFC 8414 の `/.well-known/oauth-authorization-server`、OpenID Connect Discovery の `/.well-known/openid-configuration` を試す。このサンプルの認可サーバーは前者で返すので、そこで見つかる。
 4. メタデータの `issuer` が同じか（RFC 8414 §3.3）、`authorization_grant_profiles_supported` に `urn:ietf:params:oauth:grant-profile:wag`、`grant_types_supported` に jwt-bearer があるか（§8）を確かめる。
 5. WAG で主張する scope を、401 の `scope` か、保護リソースメタデータの `scopes_supported` から選び、WAG を作って交換する。
 
@@ -44,7 +44,7 @@ sequenceDiagram
     Agent->>RS: GET /.well-known/oauth-protected-resource/mcp
     RS-->>Agent: authorization_servers、scopes_supported
     Note over Agent: 認可サーバーがランチャーに設定したものか確かめる
-    Agent->>AS: GET /.well-known/oauth-authorization-server（なければ openid-configuration）
+    Agent->>AS: GET /.well-known/oauth-authorization-server（RFC 8414）
     AS-->>Agent: issuer、token_endpoint、grant_types_supported、authorization_grant_profiles_supported
     Agent->>WIP: 発行関数を呼ぶ
     WIP-->>Agent: WAG
@@ -96,7 +96,7 @@ WAG の有効期間は 10 秒ですが、認可サーバーは時刻のずれを
 
 ```text
 [Agent Ticket triage] 401 を受け取った（resource_metadata="https://localhost:4203/.well-known/oauth-protected-resource/mcp"）
-[Agent Ticket triage] 保護リソースメタデータ https://localhost:4203/.well-known/oauth-protected-resource/mcp から認可サーバー https://localhost:4202 を見つけ、メタデータ https://localhost:4202/.well-known/openid-configuration で WAG への対応を確かめた
+[Agent Ticket triage] 保護リソースメタデータ https://localhost:4203/.well-known/oauth-protected-resource/mcp から認可サーバー https://localhost:4202 を見つけ、メタデータ https://localhost:4202/.well-known/oauth-authorization-server で WAG への対応を確かめた
 [Agent Ticket triage] 401 を受けて、WAG を作って交換した（expires_in=5, scope=tickets:read）
 [Agent Ticket triage] 1 回だけ再試行した → 200
 …

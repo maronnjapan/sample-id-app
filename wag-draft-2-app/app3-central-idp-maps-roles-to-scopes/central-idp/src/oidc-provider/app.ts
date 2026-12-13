@@ -242,7 +242,7 @@ function endpointMethods(routes: readonly FeatureRoute[]): Map<string, readonly 
  * Hono では `app.route('/', createApp(options))` で組み込み、Express と Fastify では `applyOidc()`（`apply.ts`）を呼ぶ。
  *
  * OP のパスへのリクエストには、次の順にミドルウェアを適用する。
- * - CORS: `/token`、`/userinfo`、機能が `cors: 'protected'` で登録したエンドポイントでは `corsOrigins` のオリジンを許可し、ディスカバリーと JWKS ではすべてのオリジンを許可する。
+ * - CORS: `/token`、`/userinfo`、機能が `cors: 'protected'` で登録したエンドポイントでは `corsOrigins` のオリジンを許可し、ディスカバリー、JWKS、機能が `cors: 'public'` で登録したエンドポイントではすべてのオリジンを許可する。
  *   前者のヘッダーには、有効な機能が `cors` のフックで挙げたリクエストヘッダーとレスポンスヘッダーも加える。
  *   プリフライト（`OPTIONS`）には 204 で応答する。
  * - HTTP メソッドの検査: パスで受け付けない HTTP メソッドには、`Allow` ヘッダーを付けて 405 で応答する。
@@ -279,6 +279,8 @@ export function createApp(options: OidcProviderAppOptions): Hono<{ Variables: Re
   });
   for (const route of routes) {
     if (route.cors === 'protected') app.use(route.path, protectedCors);
+    // 機能が `cors: 'public'` で登録したエンドポイント（RFC 8414 の認可サーバーのメタデータなど）は、ディスカバリーと同じく、どのオリジンからも読める公開の文書として扱う。
+    if (route.cors === 'public') app.use(route.path, publicCors);
   }
   for (const path of PUBLIC_DOCUMENT_PATHS) app.use(path, publicCors);
 

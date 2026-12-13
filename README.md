@@ -1,44 +1,66 @@
-# Workload Authorization Grant（draft-02）を全ロールで動かすサンプル
+# Workload Authorization Grant（draft-02）を 3 つのアプリで試すサンプル
 
-このブランチは、Workload Authorization Grant（以下 WAG）の全部のロールを、ロールごとに分けた別々のアプリとして手元で動かすサンプルです。
+このブランチは、Workload Authorization Grant（以下 WAG）の一連の流れを、3 つのアプリで手元で動かして試すサンプルです。
 従っている仕様は、IETF の個人ドラフトの第 2 版 [draft-carleton-workload-authz-grant-02](https://www.ietf.org/archive/id/draft-carleton-workload-authz-grant-02.txt) です。
-
-WAG は、Agent を動かすプラットフォームの Workload Identity Provider が Agent ごとに短命の JWT を発行し、認可サーバーはその Workload Identity Provider を一度登録するだけで、初めて見る Agent にもアクセストークンを発行する、という仕組みです。
-Agent を一つずつ認可サーバーに登録する必要がなく、それでいてどの Agent の操作かを追えます。
-
-動かすだけなら[動かし方](#動かし方)を、各ロールが何を送り、何を確かめているかは[中で何をしているか](#中で何をしているか)を読んでください。
 文中の「§」は、draft-02 の節の番号です。
+
+WAG では、Agent を動かすプラットフォームの Workload Identity Provider（以下 WIP）が、Agent ごとに短命の JWT（WAG）を発行します。
+認可サーバーは WIP を一度登録するだけで、初めて見る Agent にも、WAG と引き換えにアクセストークンを発行します。
+
+| アプリ | 試すこと |
+|---|---|
+| [アプリ①](#アプリ-wag-を交換してリソースサーバーを呼ぶ) | Agent が WAG を作り、アクセストークンに交換して MCP サーバーを呼ぶ。合わない WAG を認可サーバーが拒否する |
+| [アプリ②](#アプリ-アクセストークンが切れたら-wag-を作り直す) | MCP サーバーの 401 から認可サーバーを見つけ、アクセストークンが切れたら WAG を作り直して交換する |
+| [アプリ③](#アプリ-中央-idp-がロールを-mcp-サーバーと-scope-に変換する) | 中央 IdP が、WAG のロールを、MCP サーバーごとの scope に変換する |
+
+Agent は LLM を使わない MCP クライアントで、決まった順にツールを呼びます。
+ロールの定義、Agent の proof-of-possession、本番向けの鍵の管理は扱いません。
 
 ## 構成
 
-サンプルは [`wag-draft-2-app/`](./wag-draft-2-app/) にあり、その下のロールごとのディレクトリが、それぞれ別のアプリです。
-どのアプリも自分の `package.json`、`tsconfig.json`、`src/index.ts` を持ち、別のプロセスで動き、ほかのロールとは HTTPS でだけやり取りします。
-
-| ロール | アプリ | URL | 役目 |
-|---|---|---|---|
-| Platform と Workload Identity Provider | [`platform/`](./wag-draft-2-app/platform/src/index.ts) | `https://localhost:4001` | Agent を作り、Agent ごとに WAG を発行する |
-| Authorization Server | [`authorization-server/`](./wag-draft-2-app/authorization-server/src/index.ts) | `https://localhost:4002` | WAG を検証し、Agent のアクセストークンを発行する |
-| Resource Server（MCP サーバー） | [`resource-server/`](./wag-draft-2-app/resource-server/src/index.ts) | `https://localhost:4003/mcp` | アクセストークンを検証し、チケットを扱うツールを提供する |
-| Agent（疑似的なもの） | [`agent/`](./wag-draft-2-app/agent/src/index.ts) | なし（サーバーではない） | WAG をアクセストークンに引き換え、MCP のツールを呼ぶ |
-
-Workload Identity Provider は、仕様が「Platform の一部で、WAG を発行するもの」と定義している（§2）ので、Platform と同じアプリに入れています。
-Agent は実際の AI エージェントではなく、決まった順にリクエストを送って終わるスクリプトです。
-どのロールも、WAG を満たすのに要る最小限だけを実装しています。
+サンプルは [`wag-draft-2-app/`](./wag-draft-2-app/) にあります。
+アプリごとのディレクトリの下に、ロールごとのパッケージがあり、それぞれが別のプロセスで動いて、HTTPS でだけやり取りします。
 
 ```text
 wag-draft-2-app/
-├── package.json             npm workspaces のルート。起動とデモのスクリプト
-├── demo.mjs                 デモの筋書き（どのロールでもない）
-├── certs/                   npm run certs が作る証明書（Git には入れない）
-├── platform/
-├── authorization-server/
-│   ├── src/index.ts         Workload Identity Provider の登録と起動（このサンプルが書いたところ）
-│   └── src/oidc-provider/   @maronn-openid-connect/cli の生成コード
-├── resource-server/
-└── agent/
+├── package.json                 npm workspaces のルート。起動のスクリプト
+├── certs/                       npm run certs が作る証明書（Git には入れない）
+├── app1-exchange/
+│   ├── platform/                WIP（WAG の発行関数）、ランチャー、Agent のランタイム、確かめること
+│   ├── authorization-server/    認可サーバー。src/oidc-provider/ は CLI の生成コード
+│   └── resource-server/         MCP サーバー
+├── app2-renewal/                アプリ①と同じ 3 つ
+└── app3-central-idp/
+    ├── platform/                プラットフォーム Acme と Globex
+    ├── central-idp/             中央 IdP。src/oidc-provider/ は CLI の生成コード
+    ├── mcp-server-x/            MCP サーバー X（チケット）
+    └── mcp-server-y/            MCP サーバー Y（ログ）
 ```
 
-ほかのロールの URL は、それぞれのアプリの `src/index.ts` の先頭に定数で書いています。
+| アプリ | ロール | URL |
+|---|---|---|
+| ① | WIP（platform の中） | `https://localhost:4101` |
+| ① | 認可サーバー | `https://localhost:4102` |
+| ① | MCP サーバー | `https://localhost:4103/mcp` |
+| ② | WIP（platform の中） | `https://localhost:4201` |
+| ② | 認可サーバー | `https://localhost:4202` |
+| ② | MCP サーバー | `https://localhost:4203/mcp` |
+| ③ | WIP Acme（platform の中） | `https://localhost:4301` |
+| ③ | 中央 IdP | `https://localhost:4302` |
+| ③ | MCP サーバー X | `https://localhost:4303/mcp` |
+| ③ | MCP サーバー Y | `https://localhost:4304/mcp` |
+| ③ | WIP Globex（platform の中） | `https://localhost:4305` |
+
+アプリ①はポート 4109、アプリ③はポート 4309 も、確かめることの中だけで使います（認可サーバーに登録していない WIP）。
+
+プラットフォームのパッケージ（`platform/`）は、WIP、ランチャー、Agent のランタイムを一つのプロセスに入れています。
+WIP は、ランタイムから呼ばれる関数（WAG の発行関数）として WAG を発行し、issuer の URL の下で openid-configuration と JWK Set を HTTPS で公開します。
+署名は、[Anthropic の実装例](https://platform.claude.com/docs/en/managed-agents/accept-workload-authorization-grants)と同じく ES256 で、WAG の有効期間も同じく 45 秒です（アプリ②だけは 10 秒）。
+
+認可サーバーは、[maronn-openid-connect](https://github.com/maronnjapan/maronn-openid-connect) の CLI が生成した OpenID Provider です。
+`--enable wag-draft-02` で WAG の機能を入れ、使わない機能（リフレッシュトークン、クライアントクレデンシャルなど）は外しました。
+生成コードは各パッケージの `npm run generate` で作り直せます。
+このサンプルで生成コードに入れた変更は、[生成コードに入れた変更](#生成コードに入れた変更)にまとめました。
 
 ## 動かし方
 
@@ -46,8 +68,7 @@ wag-draft-2-app/
 
 - Node.js 22 以上（npm を含む）
 - `openssl`（証明書を作るため）
-- 空いているポート 4001、4002、4003
-- `curl`（[curl で一歩ずつ試す](#curl-で一歩ずつ試す)ときだけ）
+- 空いているポート 4101〜4103、4109、4201〜4203、4301〜4305、4309
 
 ### 依存と証明書の準備
 
@@ -67,598 +88,359 @@ npm install
 npm run certs
 ```
 
-`wag-draft-2-app/` は npm workspaces のルートで、`npm install` が 4 つのアプリの依存をまとめて入れます。
-以降のコマンドも、断りがなければこのディレクトリで実行します。
-型の検査は、`npm run typecheck` で 4 つのアプリをまとめて実行できます。
+`npm install` は、npm workspaces で 10 個のパッケージの依存をまとめて入れます。
+以降のコマンドも、断りがなければ `wag-draft-2-app/` で実行します。
 
 `npm run certs` は、`localhost` の自己署名証明書と秘密鍵を `certs/` に作ります（有効期間は 365 日）。
 WAG の `iss` は https の URL でなければならない（§5.1）ので、どのサーバーもこの証明書で HTTPS を待ち受けます。
-ほかのロールを呼ぶアプリ（認可サーバー、リソースサーバー、Agent）は、`npm start` のスクリプトが `NODE_EXTRA_CA_CERTS` でこの証明書を信頼させます。
+各パッケージの `npm start` は、`NODE_EXTRA_CA_CERTS` でこの証明書を信頼させます。
 
-### npm run demo で全部を動かす
+型の検査は `npm run typecheck` で、10 個のパッケージをまとめて実行できます。
 
-```bash
-npm run demo
-```
-
-`npm run demo` は、3 つのサーバーをそれぞれ別のプロセスで起動し、3 つのポートが待ち受けを始めたら [`demo.mjs`](./wag-draft-2-app/demo.mjs) の筋書きを動かして、最後に全部を止めます。
-筋書きは、Platform に Agent を 3 つ作らせ、Agent ごとに Agent のアプリを 1 回起動します。
-
-1. 役割 `databases-team` を持つ Agent が 2 つ。どちらも認可サーバーには登録していないが、アクセストークンを得て、MCP サーバーのチケットにコメントする（§6.2.1 の例）。
-2. 役割のない Agent が 1 つ。認可サーバーの方針が何も許可しないので、アクセストークンを得られない（§7）。
-
-筋書きが期待どおりに終わると、`npm run scenario exited with code 0` と表示されたあとでサーバーが止まり、`npm run demo` も終了コード 0 で終わります。
-出力の各行の先頭には、どのプロセスの出力かが `[servers]` や `[scenario]` で付きます。
-Agent の出力は次のようになります（UUID と時刻は実行のたびに変わります）。
-
-```text
-[scenario] [Database Migration helper] agent/79b87b46-b27c-4f53-98f5-f71ef7a4331f
-[scenario] {
-[scenario]   token: {
-[scenario]     access_token: {
-[scenario]       iss: 'https://localhost:4002',
-[scenario]       sub: 'acme-platform:agent/79b87b46-b27c-4f53-98f5-f71ef7a4331f',
-[scenario]       aud: [ 'https://localhost:4003/mcp' ],
-[scenario]       exp: 1796859961,
-[scenario]       iat: 1796859601,
-[scenario]       jti: 'UPmaddFO44x1XFG29Ifhmw',
-[scenario]       scope: 'tickets:read comments:write',
-[scenario]       client_id: 'acme-platform:agent/79b87b46-b27c-4f53-98f5-f71ef7a4331f',
-[scenario]       nbf: 1796859601
-[scenario]     },
-[scenario]     token_type: 'Bearer',
-[scenario]     expires_in: 360,
-[scenario]     scope: 'tickets:read comments:write'
-[scenario]   },
-[scenario]   tickets: [
-[scenario]     {
-[scenario]       id: 'DB-1',
-[scenario]       title: 'Migrate the orders table',
-[scenario]       comments: [
-[scenario]         {
-[scenario]           by: 'acme-platform:agent/79b87b46-b27c-4f53-98f5-f71ef7a4331f',
-[scenario]           text: 'The migration plan is ready.'
-[scenario]         }
-[scenario]       ]
-[scenario]     }
-[scenario]   ]
-[scenario] }
-（2 つ目の Agent の出力は略）
-[scenario] [Agent without a role] agent/0db4402d-bdc6-4e8d-b0cd-faa32193ec62
-[scenario] refused: invalid_target | An administrator of the authorization server must act: the agent holds no permission for the requested resource | https://localhost:4002/help/wag
-```
-
-`access_token` は、読めるようにクレームを復号して表示しています。
-
-- **`sub` と `client_id`**：どちらも、認可サーバーでの登録の id（`acme-platform`）と Agent Identifier（`agent/...`）を `:` でつないだ値。Agent を認可サーバーに登録していなくても、どの Agent のトークンかが分かる（§4）。
-- **`aud`**：求めたリソース（MCP サーバー）だけ（§5）。
-- **`expires_in: 360`**：アクセストークンが、WAG を受け付けられる時刻（WAG の `exp` の 60 秒後）より後まで使えないよう、短くした有効期間。発行直後の WAG を提示したので、WAG の有効期間 300 秒に 60 秒を足した 360 秒になる（[発行するアクセストークン](#発行するアクセストークン)）。
-- **リフレッシュトークン**：応答にない。WAG では発行してはならない（§5）。
-- **コメントの `by`**：リソースサーバーが、アクセストークンの `sub` を書き手として記録した値。2 つ目の Agent のコメントは、別の値で記録される。
-- **3 つ目の Agent**：エラーコード、誰が対処すべきか（ここでは認可サーバーの管理者）、手がかりのリンク（`error_uri`）を、`|` で区切って表示している（§7）。
-
-### サーバーを起動したままにして試す
+### アプリを動かす
 
 ```bash
-npm start
-```
-
-`npm start` は、3 つのサーバーを起動したままにします。
-止めるときは Ctrl+C を押します。
-起動している間は、別のターミナルから、筋書きだけを何度でも動かせます。
-
-```bash
-npm run scenario
-```
-
-チケットのコメントは、リソースサーバーを止めるまで積み重なります。
-
-アプリを一つずつ起動するときは、そのアプリのディレクトリで `npm start` を実行します。
-どのアプリも証明書を `../certs/` から読むので、アプリのディレクトリの外からは起動できません。
-起動の順番は問いません。
-認可サーバーは Platform の鍵を、リソースサーバーは認可サーバーの鍵を、最初にリクエストを受けたときに取りに行くからです。
-
-```bash
-cd platform && npm start
-```
-
-Agent のアプリは、Platform が `POST /agents` の応答で返す `credential` を、環境変数 `AGENT_CREDENTIAL` で受け取ります。
-
-```bash
-cd agent && AGENT_CREDENTIAL=<Platform が返した credential> npm start
-```
-
-`<Platform が返した credential>` は、`POST /agents` の応答の `credential` の値に置き換えます（[curl で一歩ずつ試す](#curl-で一歩ずつ試す)の 2.）。
-
-### curl で一歩ずつ試す
-
-`npm run demo` の中で筋書きと Agent がしていることを、curl で一歩ずつ実行します。
-`npm start` でサーバーを起動したまま、別のターミナルの `wag-draft-2-app/` で、上から順に実行してください。
-値を次のコマンドに渡すために、シェルの変数と、JSON から値を取り出す `node -p` を使います。
-
-#### 1. 認可サーバーが WAG に対応しているかを確かめる
-
-```bash
-curl -sS --cacert certs/localhost.pem https://localhost:4002/.well-known/openid-configuration
-```
-
-応答はメタデータの JSON です。
-そのうち WAG に関係するのは、次の 4 つです（抜粋）。
-
-```json
-{
-  "issuer": "https://localhost:4002",
-  "token_endpoint": "https://localhost:4002/token",
-  "grant_types_supported": ["authorization_code", "refresh_token", "client_credentials", "urn:ietf:params:oauth:grant-type:jwt-bearer", "implicit"],
-  "authorization_grant_profiles_supported": ["urn:ietf:params:oauth:grant-profile:wag"]
-}
-```
-
-`authorization_grant_profiles_supported` の `urn:ietf:params:oauth:grant-profile:wag` が、この認可サーバーが WAG を処理することを示します（§8）。
-WAG は `jwt-bearer` グラント（RFC 7523）で提示するので、`grant_types_supported` にも `urn:ietf:params:oauth:grant-type:jwt-bearer` が入っています。
-
-#### 2. Platform に Agent を作らせる
-
-```bash
-AGENT=$(curl -sS --cacert certs/localhost.pem https://localhost:4001/agents \
-  -H 'content-type: application/json' \
-  -d '{"nickname":"Manual agent","roles":["databases-team"]}')
-echo "$AGENT"
-```
-
-```json
-{"id":"agent/4caf8e2b-e5ea-40e7-8fac-c6e40136c868","nickname":"Manual agent","roles":["databases-team"],"credential":"b258895b-3dab-4feb-b1d4-f11fab8ab6f5"}
-```
-
-`id` が Agent Identifier で、`credential` は、Agent が Workload Identity Provider に自分を示すための値です。
-この時点で、認可サーバーにもリソースサーバーにも、何も送っていません（§3 の 2）。
-次の手順のために、`credential` を変数に入れます。
-
-```bash
-CREDENTIAL=$(node -p 'JSON.parse(process.argv[1]).credential' "$AGENT")
-```
-
-#### 3. Workload Identity Provider から WAG を得る
-
-Agent は、認可サーバーに宛てた WAG を、Token Exchange（RFC 8693）の形で Workload Identity Provider に求めます。
-
-```bash
-WAG_RESPONSE=$(curl -sS --cacert certs/localhost.pem https://localhost:4001/token \
-  --data-urlencode grant_type=urn:ietf:params:oauth:grant-type:token-exchange \
-  --data-urlencode requested_token_type=urn:ietf:params:oauth:token-type:wag \
-  --data-urlencode subject_token="$CREDENTIAL" \
-  --data-urlencode subject_token_type=urn:ietf:params:oauth:token-type:access_token \
-  --data-urlencode audience=https://localhost:4002 \
-  --data-urlencode 'scope=tickets:read comments:write')
-echo "$WAG_RESPONSE"
-```
-
-```json
-{"access_token":"eyJ0eXAiOiJvYXV0aC13YWcrand0IiwiYWxnIjoiRVMyNTYi...（略）","issued_token_type":"urn:ietf:params:oauth:token-type:wag","token_type":"N_A","expires_in":300}
-```
-
-`access_token` に入っているのが WAG です。
-Token Exchange の応答の形なので `access_token` という名前ですが、アクセストークンとしては使えません（`token_type` が `N_A` なのはそのためです）。
-WAG を変数に入れ、中身を復号して見ます。
-
-```bash
-WAG=$(node -p 'JSON.parse(process.argv[1]).access_token' "$WAG_RESPONSE")
+npm run app1
 ```
 
 ```bash
-node -p 'process.argv[1].split(".").slice(0, 2).map((part) => JSON.parse(Buffer.from(part, "base64url")))' "$WAG"
-```
-
-```text
-[
-  {
-    typ: 'oauth-wag+jwt',
-    alg: 'ES256',
-    kid: 'key-f8a59d42-44df-445c-b3e6-9659757fcdba'
-  },
-  {
-    nickname: 'Manual agent',
-    roles: [ 'databases-team' ],
-    scope: 'tickets:read comments:write',
-    iss: 'https://localhost:4001',
-    sub: 'agent/4caf8e2b-e5ea-40e7-8fac-c6e40136c868',
-    aud: 'https://localhost:4002',
-    iat: 1796883510,
-    exp: 1796883810,
-    jti: '6fc1fa00-fd94-4647-a463-f548d83cf170'
-  }
-]
-```
-
-1 つ目が JOSE ヘッダー、2 つ目がクレームです。
-それぞれの値の意味は、[WAG の中身](#wag-の中身)にまとめています。
-
-#### 4. WAG をアクセストークンに引き換える
-
-```bash
-TOKEN_RESPONSE=$(curl -sS --cacert certs/localhost.pem https://localhost:4002/token \
-  --data-urlencode grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer \
-  --data-urlencode assertion="$WAG" \
-  --data-urlencode resource=https://localhost:4003/mcp)
-echo "$TOKEN_RESPONSE"
-```
-
-```json
-{"access_token":"eyJhbGciOiJSUzI1NiIsInR5cCI6ImF0K2p3dCIs...（略）","token_type":"Bearer","expires_in":360,"scope":"tickets:read comments:write"}
-```
-
-送っているのは、`grant_type`、`assertion`（WAG）、`resource`（使いたいリソース）の 3 つだけです。
-クライアント認証も `client_id` も送りません（§5）。
-アクセストークンを変数に入れ、中身を復号して見ます。
-
-```bash
-ACCESS_TOKEN=$(node -p 'JSON.parse(process.argv[1]).access_token' "$TOKEN_RESPONSE")
+npm run app2
 ```
 
 ```bash
-node -p 'process.argv[1].split(".").slice(0, 2).map((part) => JSON.parse(Buffer.from(part, "base64url")))' "$ACCESS_TOKEN"
+npm run app3
 ```
 
-```text
-[
-  { alg: 'RS256', typ: 'at+jwt', kid: 'authorization-server-key' },
-  {
-    iss: 'https://localhost:4002',
-    sub: 'acme-platform:agent/4caf8e2b-e5ea-40e7-8fac-c6e40136c868',
-    aud: [ 'https://localhost:4003/mcp' ],
-    exp: 1796883870,
-    iat: 1796883510,
-    jti: 'XLrmWNQH7qTtG1ZCn3zeKw',
-    scope: 'tickets:read comments:write',
-    client_id: 'acme-platform:agent/4caf8e2b-e5ea-40e7-8fac-c6e40136c868',
-    nbf: 1796883510
-  }
-]
-```
+`npm run app1` は、認可サーバーと MCP サーバーを起動し、ポートが待ち受けを始めたらプラットフォームを動かします。
+プラットフォームは、流れをひととおり動かして途中の値を表示したあと、「確かめること」を順に実行し、結果を ✔ と ✘ で表示します。
+すべて期待どおりなら、`8/8 件が期待どおり` のように表示してサーバーを止め、終了コード 0 で終わります。
+一つでも期待と違えば、終了コード 1 で終わります。
+`app2`、`app3` も同じです。
 
-WAG の `sub`（`agent/...`）の前に、認可サーバーでの登録の id（`acme-platform:`）が付いています。
-`exp` は、WAG の `exp` の 60 秒後です。
+`npm run app2` は、WAG の期限切れを確かめるために 70 秒あまり待つので、終わるまでに 1 分半ほどかかります（[アプリ②](#アプリ-アクセストークンが切れたら-wag-を作り直す)）。
 
-#### 5. アクセストークンで MCP のツールを呼ぶ
-
-MCP のツールは、JSON-RPC のリクエスト（`tools/call`）を `POST /mcp` に送って呼びます。
-このリソースサーバーはリクエストごとに MCP サーバーを作り直す（セッションを持たない）ので、curl では `initialize` を省いて、最初からツールを呼べます。
-Agent のアプリは、MCP の SDK に従って `initialize` から送ります。
+### サーバーを起動したままにする
 
 ```bash
-curl -sS --cacert certs/localhost.pem https://localhost:4003/mcp \
-  -H "authorization: Bearer $ACCESS_TOKEN" \
-  -H 'content-type: application/json' \
-  -H 'accept: application/json, text/event-stream' \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"add_comment","arguments":{"ticket":"DB-1","text":"Hello from curl"}}}'
+npm run app1:servers
 ```
 
-```json
-{"result":{"content":[{"type":"text","text":"commented"}]},"jsonrpc":"2.0","id":1}
-```
+`npm run app1:servers` は、認可サーバーと MCP サーバーを起動したままにします（`app2:servers`、`app3:servers` も同じ）。
+別のターミナルでプラットフォームのディレクトリに入り、`npm start` を実行すると、プラットフォームだけを何度でも動かせます。
 
 ```bash
-curl -sS --cacert certs/localhost.pem https://localhost:4003/mcp \
-  -H "authorization: Bearer $ACCESS_TOKEN" \
-  -H 'content-type: application/json' \
-  -H 'accept: application/json, text/event-stream' \
-  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_tickets","arguments":{}}}'
+cd app1-exchange/platform && npm start
 ```
 
-```json
-{"result":{"content":[{"type":"text","text":"[{\"id\":\"DB-1\",\"title\":\"Migrate the orders table\",\"comments\":[{\"by\":\"acme-platform:agent/4caf8e2b-e5ea-40e7-8fac-c6e40136c868\",\"text\":\"Hello from curl\"}]}]"}]},"jsonrpc":"2.0","id":2}
-```
-
-コメントの `by` に、アクセストークンの `sub` が残ります。
-先に `npm run scenario` を動かしていれば、その Agent たちのコメントも並びます。
-
-### 拒否される例
-
-上の手順の WAG を使い、リクエストを少し変えると、認可サーバーとリソースサーバーがどこで拒否するかを確かめられます。
-認可サーバーのエラーの `error_description` は、誰が対処すべきか（`The platform must act` か `An administrator of the authorization server must act`）で始まります（§7）。
-
-| 4. のリクエストから変えること | 結果 |
-|---|---|
-| `resource` を送らない | `invalid_target`。`The platform must act: the resource parameter is required` |
-| `resource` を、許可していない `https://localhost:4003/admin` にする | `invalid_target`。`An administrator of the authorization server must act: the agent holds no permission for the requested resource` |
-| `scope=tickets:delete` を足す（WAG が主張していないスコープ） | `invalid_scope`。`The platform must act: the assertion does not assert the requested scope: tickets:delete` |
-| WAG のクレームを書き換える（`roles` を `["admins"]` にするなど。署名はそのまま） | `invalid_grant`。`The platform must act: the assertion signature cannot be verified with the keys registered for its issuer` |
-
-たとえば、`resource` を送らないリクエストは次のようになります。
-
-```bash
-curl -sS --cacert certs/localhost.pem https://localhost:4002/token \
-  --data-urlencode grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer \
-  --data-urlencode assertion="$WAG"
-```
-
-```json
-{"error":"invalid_target","error_description":"The platform must act: the resource parameter is required","error_uri":"https://localhost:4002/help/wag"}
-```
-
-認可サーバーが発行したアクセストークンでも、スコープが足りなければ、リソースサーバーがツールの呼び出しを断ります。
-`scope=tickets:read` だけを求めて、読むだけのアクセストークンを得ます。
-
-```bash
-READ_ONLY_RESPONSE=$(curl -sS --cacert certs/localhost.pem https://localhost:4002/token \
-  --data-urlencode grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer \
-  --data-urlencode assertion="$WAG" \
-  --data-urlencode resource=https://localhost:4003/mcp \
-  --data-urlencode scope=tickets:read)
-READ_ONLY_TOKEN=$(node -p 'JSON.parse(process.argv[1]).access_token' "$READ_ONLY_RESPONSE")
-```
-
-このアクセストークンで `add_comment` を呼ぶと、ツールの結果がエラー（`isError: true`）になります。
-
-```bash
-curl -sS --cacert certs/localhost.pem https://localhost:4003/mcp \
-  -H "authorization: Bearer $READ_ONLY_TOKEN" \
-  -H 'content-type: application/json' \
-  -H 'accept: application/json, text/event-stream' \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"add_comment","arguments":{"ticket":"DB-1","text":"Can I write?"}}}'
-```
-
-```json
-{"result":{"content":[{"type":"text","text":"insufficient_scope: comments:write"}],"isError":true},"jsonrpc":"2.0","id":1}
-```
-
-アクセストークンを付けずに `POST /mcp` を送ると、リソースサーバーは 401 と `WWW-Authenticate: Bearer error="invalid_token"` を返します。
+どのパッケージも証明書を `../../certs/` から読むので、パッケージのディレクトリの外からは `npm start` で起動できません（ルートからは `npm start -w @wag-app1/platform` のように `-w` を付けます）。
 
 ### うまく動かないとき
 
 | 症状 | 原因と対処 |
 |---|---|
-| `Error: listen EADDRINUSE: address already in use 0.0.0.0:4001` | そのポートを、ほかのプロセスが使っている。前に起動した `npm start` が残っていれば止める。 |
-| `Error: ENOENT: no such file or directory, open '../certs/localhost-key.pem'` | 証明書がないか、アプリのディレクトリの外から起動している。`wag-draft-2-app/` で `npm run certs` を実行し、アプリは `npm start` で起動する。 |
-| Agent が `refused: fetch failed` で終わる | サーバーが起動していないか、Agent が証明書を信頼していない。Agent は `agent/` で `npm start` を使って起動する（このスクリプトが `NODE_EXTRA_CA_CERTS` を付ける）。 |
-| `curl: (60) SSL certificate problem: self-signed certificate` | curl に `--cacert certs/localhost.pem` を付けていない。 |
-| Platform だけを再起動したあと、トークンリクエストが `invalid_grant`（`the assertion signature cannot be verified with the keys registered for its issuer`）になる | Platform は起動のたびに鍵を作り直すが、認可サーバーは取得した Platform の鍵を 5 分キャッシュする。認可サーバーも再起動する。 |
-| 認可サーバーだけを再起動したあと、リソースサーバーが 401 を返す | 認可サーバーは起動のたびに鍵を作り直す（`kid` は変わらない）が、リソースサーバーは取得した認可サーバーの鍵を最大 10 分キャッシュする。リソースサーバーも再起動する。 |
+| `Error: listen EADDRINUSE` | そのポートを、ほかのプロセスが使っている。前に起動したサーバーが残っていれば止める。 |
+| `Error: ENOENT: no such file or directory, open '../../certs/localhost-key.pem'` | 証明書がない。`wag-draft-2-app/` で `npm run certs` を実行する。 |
+| `fetch failed` と `self-signed certificate` が出る | `NODE_EXTRA_CA_CERTS` が付いていない。パッケージは `npm start` で起動する。 |
+| `:servers` で起動したまま、認可サーバーだけを再起動したあと、MCP サーバーが 401 を返し続ける | 認可サーバーは起動のたびに鍵を作り直す（`kid` は変わらない）が、MCP サーバーは取得した鍵をキャッシュする。MCP サーバーも再起動する。 |
 
-サーバーを一つだけ再起動すると、上の二つのように、ほかのサーバーが古い鍵で検証して失敗することがあります。
-迷ったら、`npm start` を止めて、全部を起動し直してください。
+## アプリ①：WAG を交換してリソースサーバーを呼ぶ
 
-## 中で何をしているか
-
-### 全体の流れ
+### 流れ
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant Platform as Platform と Workload Identity Provider（ポート 4001）
-    participant Agent
-    participant AuthServer as Authorization Server（ポート 4002）
-    participant Resource as Resource Server（ポート 4003）
-    Note over AuthServer: 起動時に、Workload Identity Provider を登録する（管理者の作業）
-    Note over Platform: Agent を作る。認可サーバーにもリソースサーバーにも何も送らない
-    Agent->>Platform: POST /token（Token Exchange。資格情報、audience、scope）
-    Platform-->>Agent: WAG（typ が oauth-wag+jwt の JWT）
-    Agent->>AuthServer: GET /.well-known/openid-configuration
-    AuthServer-->>Agent: メタデータ（authorization_grant_profiles_supported）
-    Agent->>AuthServer: POST /token（jwt-bearer グラント。assertion に WAG、resource）
-    AuthServer->>Platform: GET /jwks.json（取得した鍵は 5 分キャッシュする）
-    Platform-->>AuthServer: Workload Identity Provider の公開鍵
-    AuthServer-->>Agent: アクセストークン（sub は acme-platform:agent/…）
-    Agent->>Resource: POST /mcp（Authorization: Bearer アクセストークン）
-    Resource->>AuthServer: GET /.well-known/jwks.json（取得した鍵は最大 10 分キャッシュする）
-    AuthServer-->>Resource: 認可サーバーの公開鍵
-    Resource-->>Agent: ツールの結果
+    participant Launcher as ランチャー
+    participant WIP as WAG の発行関数（WIP、4101）
+    participant Agent as Agent（ランタイム）
+    participant AS as 認可サーバー（4102）
+    participant RS as MCP サーバー（4103）
+    Note over WIP: 起動時に署名用の鍵（ES256）を作る
+    Note over AS: 起動時に WIP を登録する（issuer と jwks_uri）
+    Launcher->>Agent: Agent を作り、sub（agent/UUID）を割り当てる
+    Agent->>WIP: 発行関数を呼ぶ（aud は認可サーバー、scope）
+    WIP-->>Agent: WAG（typ は oauth-wag+jwt）
+    Agent->>AS: POST /token（jwt-bearer、assertion、resource）。クライアント認証なし
+    AS->>WIP: GET /jwks.json
+    AS-->>Agent: アクセストークン（JWT、aud は MCP サーバー）。リフレッシュトークンなし
+    Agent->>RS: POST /mcp（Authorization: Bearer）
+    RS->>AS: GET /.well-known/jwks.json
+    RS-->>Agent: ツールの結果
 ```
 
-図の番号ごとに、次のことをしています。
+- **ランチャー**（[`launcher.ts`](./wag-draft-2-app/app1-exchange/platform/src/launcher.ts)）：Agent を作るたびに `agent/<UUID>` を割り当て、割り当てた値を二度と使いません（§4）。
+- **WAG の発行関数**（[`wip.ts`](./wag-draft-2-app/app1-exchange/platform/src/wip.ts)）：鍵はこの関数の中にだけあり、Agent には渡しません。ランチャーに設定した認可サーバーにだけ WAG を発行します。
+- **Agent**（[`agent.ts`](./wag-draft-2-app/app1-exchange/platform/src/agent.ts)）：MCP サーバーを呼ぶ前に WAG を作り、`grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`、`assertion`、`resource` でトークンエンドポイントに出します。`client_id` もクライアント認証も送りません（§5）。
+- **認可サーバー**（[`index.ts`](./wag-draft-2-app/app1-exchange/authorization-server/src/index.ts)）：WIP を設定で登録します（§6。登録の方法は仕様が決めていない）。WAG の `iss` に一致する登録の `jwks_uri` の鍵でだけ署名を確かめ（§6.1）、`typ`、`aud`、期限を確かめて、登録の方針が許可する範囲でアクセストークンを発行します。
+- **MCP サーバー**（[`index.ts`](./wag-draft-2-app/app1-exchange/resource-server/src/index.ts)）：認可サーバーの JWK Set で署名を確かめ、`iss`、`aud`、期限、`typ`（`at+jwt`）を確かめます。WAG も WIP も知りません。
 
-- **1〜2**：Agent が、Platform から渡された資格情報を Workload Identity Provider に見せ、認可サーバーに宛てた WAG を得る。Agent が WAG を得る方法は仕様の範囲外（§5）なので、このサンプルでは §5 が例に挙げる Token Exchange（RFC 8693）の形にした。
-- **3〜4**：Agent が、認可サーバーが WAG に対応していることを、メタデータで確かめる（§8）。
-- **5〜8**：Agent が、WAG をトークンエンドポイントに提示する。認可サーバーは、WAG の `iss` に一致する登録から鍵の取得先を決め、Workload Identity Provider の公開鍵で署名を確かめ、登録の方針が許可した範囲でアクセストークンを発行する。
-- **9〜12**：Agent が、アクセストークンで MCP のツールを呼ぶ。リソースサーバーは、認可サーバーの公開鍵でアクセストークンを確かめる。
+WAG の中身は次のとおりです（`npm run app1` の表示から）。
 
-リソースサーバーは、WAG も Workload Identity Provider も知りません。
-認可サーバーが発行した普通のアクセストークンを受け取るだけで、どの Agent の操作かは、アクセストークンの `sub` で分かります。
+```text
+header: { typ: 'oauth-wag+jwt', alg: 'ES256', kid: 'wip-key-97b58c35-…' }
+claims: {
+  iss: 'https://localhost:4101',
+  sub: 'agent/ff65cff9-d125-4e16-b251-1e249d4a6592',
+  aud: 'https://localhost:4102',
+  iat: 1797149567,
+  exp: 1797149612,
+  jti: '20f4b507-30ea-41da-a39f-1637d95b4a75',
+  nickname: 'Ticket triage',
+  scope: 'tickets:read'
+}
+```
 
-### Platform と Workload Identity Provider
+交換したアクセストークンの `sub` は、認可サーバーでの登録の id と WAG の `sub` を `:` でつないだ `acme-platform:agent/ff65cff9-…` です（§4）。
+`aud` は求めた `resource`（`https://localhost:4103/mcp`）だけで、応答にリフレッシュトークンはありません（§5）。
+`expires_in` は 105 秒で、アクセストークンは WAG の期限（45 秒）に、認可サーバーが許す時刻のずれ（60 秒）を足した時刻より後まで使えません。
 
-[`platform/src/index.ts`](./wag-draft-2-app/platform/src/index.ts) は、起動すると、WAG に署名する ES256 の鍵の組を作り、公開鍵を `GET /jwks.json` で公開します（§6.1）。
-鍵はメモリーにだけあり、起動のたびに作り直します（`kid` も変わります）。
+### 確かめること
 
-| エンドポイント | 呼ぶ側 | すること |
+| 確かめること | 作り方 | 結果 |
 |---|---|---|
-| `GET /jwks.json` | 認可サーバー | WAG の署名を確かめる公開鍵を、JWK Set で返す（§6.1） |
-| `POST /agents` | デモの筋書き（Platform の利用者の代わり） | Agent を作り、Agent Identifier と資格情報を返す（§3 の 2、§4） |
-| `POST /token` | Agent | Token Exchange の形で WAG を発行する（§5） |
+| 正常 | そのまま交換して MCP サーバーを呼ぶ | 200。応答に `refresh_token` がなく、アクセストークンの `aud` が MCP サーバー |
+| 未登録の iss | 認可サーバーに登録していない WIP（4109）が発行した WAG | 400 `invalid_grant` |
+| 署名の不一致 | `iss` と `kid` は正しいまま、別の鍵で署名した WAG | 400 `invalid_grant` |
+| typ 違い | `typ` を `JWT` にした WAG | 400 `invalid_grant` |
+| aud 違い | `aud` をほかの認可サーバーにした WAG | 400 `invalid_grant` |
+| 期限切れ | `exp` を 120 秒前にした WAG | 400 `invalid_grant` |
+| jti の再利用 | 同じ WAG を 2 回交換する | 1 回目は 200、2 回目は 400 `invalid_grant` |
+| 許可していない resource | `resource` を `https://localhost:4103/admin` にする | 400 `invalid_target` |
 
-`POST /agents` は、JSON で `nickname` と `roles` を受け取り、Agent を作ります。
-Agent Identifier（`agent/<UUID>`）は Platform だけが乱数で採番し、別の Agent に使い回しません（§4）。
-`nickname` は 64 文字に切り詰めます（§5.1）。
-資格情報（`credential`）も乱数で、Platform のメモリーの中で Agent と対応づけます。
+`npm run app1` の「確かめること」の表示は次のとおりです。
 
-`POST /token` は、次をすべて満たすときに WAG を発行します。
-初めの三つのどれかを満たさなければ `invalid_request` を、`audience` が違えば `invalid_target` を、400 で返します。
+```text
+== 確かめること ==
+✔ 正常: 交換して RS を呼べる。トークン応答に refresh_token がない。アクセストークンの aud が RS
+    → 200。応答のキーは access_token, token_type, expires_in, scope。aud は ["https://localhost:4103/mcp"]。RS の whoami は {"sub":"acme-platform:agent/b7d2b2ca-…","scope":"tickets:read"}
+✔ 未登録の iss: invalid_grant
+    → 400 invalid_grant（An administrator of the authorization server must act: no Workload Identity Provider registration matches the assertion）
+✔ 署名の不一致: invalid_grant
+    → 400 invalid_grant（The platform must act: the assertion signature cannot be verified with the keys registered for its issuer）
+✔ typ 違い: invalid_grant
+    → 400 invalid_grant（The platform must act: the assertion typ must be oauth-wag+jwt）
+✔ aud 違い: invalid_grant
+    → 400 invalid_grant（The platform must act: the assertion aud must be the issuer identifier of this authorization server, as a single value）
+✔ 期限切れ: invalid_grant
+    → 400 invalid_grant（The platform must act: the assertion has expired）
+✔ jti の再利用: invalid_grant
+    → 1 回目は 200、2 回目は 400 invalid_grant（The platform must act: the assertion jti has already been used）
+✔ 許可していない resource: invalid_target
+    → 400 invalid_target（An administrator of the authorization server must act: the agent holds no permission for the requested resource）
 
-- `grant_type` が `urn:ietf:params:oauth:grant-type:token-exchange` である
-- `requested_token_type` が、WAG を表すトークンタイプ `urn:ietf:params:oauth:token-type:wag` である（§5）
-- `subject_token` が、`POST /agents` が返した資格情報のどれかである
-- `audience` が、知っている認可サーバー（`https://localhost:4002`）である
-
-#### WAG の中身
-
-| 場所 | 名前 | このサンプルの値 | 意味 |
-|---|---|---|---|
-| ヘッダー | `typ` | `oauth-wag+jwt` | WAG であることを示す（§5.1）。認可サーバーは、この値で WAG をほかの JWT と区別する |
-| ヘッダー | `alg`、`kid` | `ES256`、`key-<UUID>` | 署名の方式と、`/jwks.json` のどの鍵で署名したか |
-| クレーム | `iss` | `https://localhost:4001` | Workload Identity Provider の issuer identifier。https の URL である（§5.1） |
-| クレーム | `sub` | `agent/<UUID>` | Agent Identifier（§4） |
-| クレーム | `aud` | `https://localhost:4002` | 宛先の認可サーバーの issuer identifier を一つだけ入れる（§5.1） |
-| クレーム | `iat`、`exp` | 発行した時刻と、その 300 秒後 | WAG は短命にする（§5） |
-| クレーム | `jti` | UUID | WAG ごとに違う識別子（§5.1） |
-| クレーム | `nickname` | `POST /agents` で受け取った名前 | 表示のためだけの値。認可には使わない（§5.1、§10） |
-| クレーム | `roles` | `["databases-team"]` | この Platform が意味を決めたクレーム。認可サーバーの方針が読む（§6.2） |
-| クレーム | `scope` | Token Exchange で求めたスコープ | このリクエストに主張するスコープ（§5.1） |
-
-### Authorization Server
-
-認可サーバーは、[maronn-openid-connect](https://github.com/maronnjapan/maronn-openid-connect) の CLI が生成したコード（`src/oidc-provider/`）を、このサンプルが書いた [`authorization-server/src/index.ts`](./wag-draft-2-app/authorization-server/src/index.ts) が起動する形です。
-生成コードには、認可エンドポイントなど OpenID Provider のほかのエンドポイントもありますが、このサンプルで使うのは、メタデータ、JWK Set（`/.well-known/jwks.json`）、トークンエンドポイントの三つです。
-
-#### 起動時の登録
-
-`src/index.ts` は起動時に、管理者の作業にあたる Workload Identity Provider の登録をします（§3 の 1、§6）。
-登録の部分は次のとおりです（コメントは省いています）。
-
-```ts
-wagDraft02Config.registrations.push({
-  id: 'acme-platform',
-  issuer: PLATFORM,
-  jwksUri: `${PLATFORM}/jwks.json`,
-  permissions: (claims) =>
-    Array.isArray(claims.roles) && claims.roles.includes('databases-team')
-      ? { scopes: ['tickets:read', 'comments:write'], resources: [RESOURCE] }
-      : { scopes: [], resources: [] },
-});
+8/8 件が期待どおり
 ```
 
-- **`id`**：登録の名前。アクセストークンの `sub` の前半（`acme-platform:`）になる。
-- **`issuer`**：WAG の `iss` と、文字列としてそのまま比べる値。
-- **`jwksUri`**：署名を確かめる鍵の取得先。鍵の場所は登録からだけ決め、WAG の中身からは決めない（§6.1）。
-- **`permissions`**：この登録の方針（§6.2）。WAG のクレームを受け取り、許可するスコープとリソースを返す。ここでは §6.2.1 の例と同じく、`roles` に `databases-team` がある Agent に、チケットの参照（`tickets:read`）とコメントの書き込み（`comments:write`）を、リソース `https://localhost:4003/mcp` について許可する。
+`error_description` は、誰が対処すべきか（認可サーバーの管理者か、プラットフォームか）で始まります（§7）。
 
-登録はこの一つだけで、Agent ごとの登録はしません（§5）。
-この登録があれば、Platform が後から作る Agent も、方針の範囲でアクセストークンを得られます。
+## アプリ②：アクセストークンが切れたら WAG を作り直す
 
-起動時には、ほかに次のこともします。
+### 流れ
 
-- 失敗したときの手がかりのリンク（`errorUris`）を `https://localhost:4002/help/wag` にする（§7）。`/help/wag` は、管理者とプラットフォームがそれぞれ何をすべきかを書いたテキストを返す。
-- アクセストークンに署名する RS256 の鍵の組を作る（`kid` は `authorization-server-key`）。鍵はメモリーにだけあり、起動のたびに作り直す。
-- 生成コードを `applyOidc()` で Hono のアプリに組み込み、HTTPS で待ち受ける。
+アプリ②の Agent が最初に知っているのは、MCP サーバーの URL だけです。
+認可サーバーは、MCP サーバーが返す 401 から見つけます。
+アクセストークンが切れたら、リフレッシュトークンの代わりに WAG を作り直して交換します（§5 はリフレッシュトークンの発行を禁じている）。
 
-#### 生成コードの中の WAG
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Agent as Agent（ランタイム）
+    participant WIP as WAG の発行関数（WIP、4201）
+    participant AS as 認可サーバー（4202）
+    participant RS as MCP サーバー（4203）
+    Agent->>RS: POST /mcp（トークンなし）
+    RS-->>Agent: 401。WWW-Authenticate: Bearer resource_metadata="…"
+    Agent->>RS: GET /.well-known/oauth-protected-resource/mcp
+    RS-->>Agent: authorization_servers、scopes_supported
+    Note over Agent: 認可サーバーがランチャーに設定したものか確かめる
+    Agent->>AS: GET /.well-known/oauth-authorization-server（404）、openid-configuration
+    AS-->>Agent: grant_types_supported、authorization_grant_profiles_supported
+    Agent->>WIP: 発行関数を呼ぶ
+    WIP-->>Agent: WAG
+    Agent->>AS: POST /token（jwt-bearer、resource は MCP サーバー）
+    AS-->>Agent: アクセストークン（5 秒）
+    Agent->>RS: POST /mcp（再試行は 1 回だけ）
+    RS-->>Agent: 200
+    Note over Agent,RS: アクセストークンが切れた
+    Agent->>RS: POST /mcp
+    RS-->>Agent: 401。error="invalid_token"
+    Note over Agent: 見つけ直さず、WAG を作り直して交換し、1 回だけ再試行する
+```
 
-WAG の処理は、生成コードの次のファイルにあります。
+- **MCP サーバー**（[`index.ts`](./wag-draft-2-app/app2-renewal/resource-server/src/index.ts)）：アプリ①に、保護リソースメタデータ（RFC 9728）を足しました。URL は、リソースのパス（`/mcp`）の前に `/.well-known/oauth-protected-resource` を入れたものです（RFC 9728 §3.1）。401 の `WWW-Authenticate` には `resource_metadata` を入れ、トークンがないときは `error` を付けず、無効か期限切れのときは `error="invalid_token"` を付けます（RFC 6750 §3.1）。
+- **Agent**（[`agent.ts`](./wag-draft-2-app/app2-renewal/platform/src/agent.ts)）：MCP の SDK に渡す `fetch` の中で、アクセストークンを付け、401 が返ったら取り直して 1 回だけ再試行します。認可サーバーを見つけるのは最初の 401 のときだけで、次からは前回確かめた認可サーバーを使います。見つけた認可サーバーは、ランチャーに設定したものか（信頼してよいか）と、メタデータの `authorization_grant_profiles_supported` に `urn:ietf:params:oauth:grant-profile:wag`、`grant_types_supported` に jwt-bearer があるかを確かめます（§8）。WAG で主張する scope は、401 の `scope` か、保護リソースメタデータの `scopes_supported` から選びます。期限の前に作り直す設定（`renewBeforeExpirySeconds`）もあります。
+- **認可サーバー**：アプリ①と同じで、アクセストークンの有効期間だけを 5 秒にしました。
 
-| ファイル（`authorization-server/src/oidc-provider/` から） | 中身 |
-|---|---|
-| [`features/wag-draft-02/feature.ts`](./wag-draft-2-app/authorization-server/src/oidc-provider/features/wag-draft-02/feature.ts) | 機能の定義。`grant_types_supported` に `jwt-bearer` を、メタデータに `authorization_grant_profiles_supported` を足す（§8） |
-| [`features/wag-draft-02/config.ts`](./wag-draft-2-app/authorization-server/src/oidc-provider/features/wag-draft-02/config.ts) | 登録の一覧（既定は空）、エラーのリンク、`jwksUri` から取得した鍵の 5 分のキャッシュ |
-| [`features/wag-draft-02/redemption.ts`](./wag-draft-2-app/authorization-server/src/oidc-provider/features/wag-draft-02/redemption.ts) | WAG を検証し、アクセストークンを発行する処理 |
-| [`features/wag-draft-02/steps/`](./wag-draft-2-app/authorization-server/src/oidc-provider/features/wag-draft-02/steps/) | トークンエンドポイントから `redemption.ts` を呼ぶ二つのブロック |
-| [`endpoints/token/pipeline.ts`](./wag-draft-2-app/authorization-server/src/oidc-provider/endpoints/token/pipeline.ts) | トークンエンドポイントの処理の順番。二つのブロックがどこにあるかが分かる |
+認可サーバーのメタデータは、MCP の Authorization 仕様が挙げる順に、RFC 8414 の `/.well-known/oauth-authorization-server`、OpenID Connect Discovery の `/.well-known/openid-configuration` を試します。
+この認可サーバーは前者を公開していない（404 になる）ので、後者で見つかります。
 
-検証の部品（アサーションの復号、署名の検証、クレームの検証など）は、`@maronn-openid-connect/experimental/wag-draft-02` の関数です。
+### 確かめること
 
-トークンエンドポイントは、リクエストを解析した直後に、一つ目の WAG のブロック（`dispatch-wag-draft-02`）を実行します。
-`grant_type` が `urn:ietf:params:oauth:grant-type:jwt-bearer` で、クライアントの資格情報（Basic 認証、`client_secret`、`client_assertion`）を送っていないリクエストは、ここで WAG を引き換えます。
-このブロックをクライアント認証より前に置いているのは、WAG のトークンリクエストにはクライアント認証が要らず、Agent ごとのクライアントの登録を求めてはならないからです（§5）。
-資格情報を送ったリクエストは、ほかのグラントと同じくクライアント認証を通してから、二つ目のブロック（`dispatch-authenticated-wag-draft-02`）で引き換えます（送られた資格情報は検証しなければならない、という RFC 7523 §3.1 の決まりのため）。
-このサンプルの Agent は資格情報を送らないので、一つ目のブロックで応答が決まります。
+| 確かめること | 作り方 | 結果 |
+|---|---|---|
+| 初回 | トークンを持たない Agent がツールを呼ぶ | 401（`error` なし）→ 認可サーバーを見つける → 交換 → 再試行で 200 |
+| アクセストークン切れ | 期限の前に作り直さない Agent で、期限の 1 秒後に呼ぶ | 401（`invalid_token`）→ 見つけ直さずに交換 → 再試行で 200 |
+| 期限前の作り直し | 残りが 2 秒を切ったら作り直す Agent で、期限の 1.5 秒前に呼ぶ | 呼ぶ前に作り直し、401 が出ない |
+| WAG 切れ | 作ってから 71 秒たった WAG を交換する | 400 `invalid_grant` |
 
-#### WAG を検証する順番
+WAG の有効期間は 10 秒ですが、認可サーバーは時刻のずれを 60 秒まで許すので、WAG が拒否されるのは `exp` の 60 秒後からです。
+そのため「WAG 切れ」は、WAG を作ってから 10 + 60 + 1 = 71 秒待って交換します（待つ間に、ほかの 3 件を確かめます）。
 
-`redemption.ts` は、次の順に確かめ、どれかに落ちたら、その時点でエラーを返します。
+```text
+[Agent Ticket triage] 401 を受け取った（resource_metadata="https://localhost:4203/.well-known/oauth-protected-resource/mcp"）
+[Agent Ticket triage] 保護リソースメタデータ https://localhost:4203/.well-known/oauth-protected-resource/mcp から認可サーバー https://localhost:4202 を見つけ、メタデータ https://localhost:4202/.well-known/openid-configuration で WAG への対応を確かめた
+[Agent Ticket triage] 401 を受けて、WAG を作って交換した（expires_in=5, scope=tickets:read）
+[Agent Ticket triage] 1 回だけ再試行した → 200
+…
+== 確かめること ==
+✔ 初回: トークンなしで 401（error なし）→ AS を見つける → 交換 → 再試行で成功
+    → 401（error なし） → AS を発見（https://localhost:4202） → WAG を作って交換 → 再試行 200
+✔ アクセストークン切れ: 401（invalid_token）→ 見つけ直さずに交換 → 再試行で成功
+    → 期限の 1 秒後に呼んだ: 401（invalid_token） → WAG を作って交換 → 再試行 200
+✔ 期限前の作り直し: 期限の前に作り直し、401 が出ない
+    → 残りが 2 秒を切ってから呼んだ: 期限前に WAG を作って交換（401 なし）
+✔ WAG 切れ: 作ってから交換するまでを WAG の期限より長く空けると、AS が 400（invalid_grant）を返す
+    → 作ってから 71 秒後に交換した: 400 invalid_grant（The platform must act: the assertion has expired）
 
-| 順 | 確かめること | 落ちたときのエラー | 対処すべき側 |
+4/4 件が期待どおり
+```
+
+## アプリ③：中央 IdP がロールを MCP サーバーと scope に変換する
+
+### 流れ
+
+MCP サーバーごとに認可サーバーを持たず、中央 IdP が、どの MCP サーバーのアクセストークンも発行します。
+MCP サーバー X と Y は、保護リソースメタデータの `authorization_servers` に中央 IdP だけを書きます。
+Agent の見つけ方と作り直し方は、アプリ②と同じです。
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Agent as Agent（roles: databases-team）
+    participant WIP as WIP Acme（4301）
+    participant IdP as 中央 IdP（4302）
+    participant X as MCP サーバー X（4303）
+    participant Y as MCP サーバー Y（4304）
+    Agent->>X: POST /mcp（トークンなし）
+    X-->>Agent: 401（resource_metadata）
+    Note over Agent: X の保護リソースメタデータから中央 IdP を見つけ、確かめる
+    Agent->>WIP: 発行関数を呼ぶ（WAG に roles が入る）
+    Agent->>IdP: POST /token（resource は X）
+    Note over IdP: Acme の変換表で roles を X の scope に変換し、判定を記録する
+    IdP-->>Agent: X 向けのアクセストークン
+    Agent->>X: 再試行 → 200
+    Agent->>Y: POST /mcp（トークンなし）
+    Y-->>Agent: 401（resource_metadata）
+    Note over Agent: Y が案内する中央 IdP は確かめ済みなので、その情報を使う
+    Agent->>WIP: 新しい WAG を作る（jti は別の値）
+    Agent->>IdP: POST /token（resource は Y）
+    IdP-->>Agent: Y 向けのアクセストークン
+    Agent->>Y: 再試行 → 200
+```
+
+アクセストークンの `aud` は MCP サーバー一つだけなので、Agent は MCP サーバーごとにアクセストークンを持ちます。
+jti の再提示を拒否するので、MCP サーバーごとに新しい WAG を作ります。
+
+### 中央 IdP の判定
+
+中央 IdP（[`index.ts`](./wag-draft-2-app/app3-central-idp/central-idp/src/index.ts)、[`policy.ts`](./wag-draft-2-app/app3-central-idp/central-idp/src/policy.ts)）は、WIP の登録ごとに変換表を持ち、WAG の `roles` を、MCP サーバーと scope に変換します。
+
+| 登録 | ロールの値 | MCP サーバー X | MCP サーバー Y |
 |---|---|---|---|
-| 1 | `assertion` がある | `invalid_request` | プラットフォーム |
-| 2 | `assertion` が JWS として読め、ヘッダーの `typ` が `oauth-wag+jwt` である（§5.1、§6.1） | `invalid_grant` | プラットフォーム |
-| 3 | WAG の `iss` と同じ `issuer` の登録がある（§6.1） | `invalid_grant` | 認可サーバーの管理者 |
-| 4 | 一致した登録の鍵で署名を検証できる。`alg` が `none` でなく、ヘッダーに鍵や鍵の場所（`jwk`、`jku`、`x5c`、`x5u`）がない（§6.1） | `invalid_grant` | プラットフォーム |
-| 5 | `iss`、`sub`、`jti` がある。`aud` が、この認可サーバーの issuer identifier（かトークンエンドポイントの URL）一つだけである。`exp` を過ぎておらず、`iat` が未来でない。時刻のずれは 60 秒まで許す（§5.1） | `invalid_grant` | プラットフォーム |
-| 6 | `resource` がある | `invalid_target` | プラットフォーム |
-| 7 | 登録の方針が、その `resource` を許可している（§6.2） | `invalid_target` | 認可サーバーの管理者 |
-| 8 | `scope` を送ったなら、その値がすべて WAG の `scope` クレームにある（§5.1） | `invalid_scope` | プラットフォーム |
-| 9 | 発行するスコープ（`scope` を送らなければ WAG の `scope` クレームの値）のすべてを、登録の方針が許可している（§6.2） | `invalid_scope` | 認可サーバーの管理者 |
+| `acme-platform`（4301） | `databases-team` | `tickets:read comments:write` | `logs:read logs:write` |
+| `acme-platform`（4301） | `frontend-team` | `tickets:read` | （なし） |
+| `globex-platform`（4305） | `auditors` | （なし） | `logs:read` |
 
-3 と 4 の間で、一致した登録の `jwksUri` から鍵を取得します（取得した鍵は 5 分キャッシュします）。
-6 の前に、登録の方針（`permissions`）を呼びます。
-方針には `nickname` を取り除いたクレームを渡します。
-`nickname` は表示のためだけの値で、認可の判断に使ってはならないからです（§10）。
+1. `resource` がなければ `invalid_target` で拒否します。
+2. その Agent（登録と `sub` の組）に個別設定があれば、それを使い、変換表は見ません。管理者は `PUT /admin/agent-permissions` で個別設定を入れます。
+3. 個別設定がなければ、WAG の `roles` のうち、その登録の変換表にある値について、そのリソースの scope を合わせます。表にない値は無視します。
+4. そのリソースで許可する scope がなければ、`invalid_target` で拒否します。
+5. 求められた scope（トークンリクエストの `scope`、なければ WAG の `scope`）のうち、許可した分だけを発行します（§5.1 の MAY）。求められていなければ、許可した分をすべて発行します。許可した分が一つもなければ `invalid_scope` で拒否します。
 
-エラーの応答は、RFC 6749 の形の 400 の JSON です。
-`error_description` は対処すべき側を示す文で始まり、`error_uri` には `errorUris` に設定したリンクが入ります（§7）。
+ロールの値は、それを出した WIP の中でだけ意味を持つので、変換表は登録ごとに持ちます（§6.2）。
+Globex が `databases-team` を出しても、Globex の変換表にはないので、何も許可されません。
+
+中央 IdP は、発行したときも拒否したときも、判定を記録します（[`decision-log.ts`](./wag-draft-2-app/app3-central-idp/central-idp/src/decision-log.ts)）。
+記録には、WAG の `iss`、`sub`、`roles`、署名を確かめたか、一致した登録、求めた `resource` と scope、根拠（個別設定か変換表か、使ったロールと無視したロール）、結果が入ります。
+管理者は `GET /admin/decisions` で読めます（`Authorization: Bearer local-admin-token`）。
 
 ```json
-{"error":"invalid_target","error_description":"An administrator of the authorization server must act: the agent holds no permission for the requested resource","error_uri":"https://localhost:4002/help/wag"}
+{"at":"2026-12-13T08:09:41.312Z","verified":true,"iss":"https://localhost:4301","sub":"agent/df0b806c-6a31-4ce5-8bdd-87cbbd55bf42","roles":["databases-team"],"resource":"https://localhost:4303/mcp","requestedScope":"tickets:read comments:write tickets:write","registration":"acme-platform","basis":{"source":"role-table","usedRoles":["databases-team"],"ignoredRoles":[]},"result":"granted","scope":"tickets:read comments:write"}
 ```
 
-登録の一覧の誤り（`id` の重複など）と、鍵を取得できないときは、500 の `server_error` を返します。
-どちらも、WAG ではなく認可サーバーの側の問題だからです。
+MCP サーバー X と Y（[X](./wag-draft-2-app/app3-central-idp/mcp-server-x/src/index.ts)、[Y](./wag-draft-2-app/app3-central-idp/mcp-server-y/src/index.ts)）は、アプリ②の MCP サーバーに、ツールごとの scope の確認を足しました。
+scope が足りないツールを呼ぶと、403 と `WWW-Authenticate: Bearer error="insufficient_scope", scope="…"` を返します（RFC 6750 §3.1）。
 
-#### 発行するアクセストークン
-
-検証を通ると、次のアクセストークンを発行し、認可サーバーのメモリーに記録して、200 で返します。
-
-- **`sub` と `client_id`**：どちらも `<登録の id>:<WAG の sub>`（例：`acme-platform:agent/4caf8e2b-...`）。Agent は、Workload Identity Provider と `sub` の組で表さなければならない（§4）。クライアントの登録がないので、`client_id` にも同じ値を使う。
-- **`aud`**：求められたリソースだけ（§5）。
-- **`scope`**：上の 8 と 9 で決めたスコープ。
-- **有効期間**：既定の 3600 秒と、WAG を受け付けられる残りの時間（WAG の `exp` の 60 秒後まで）の、短いほう。アクセストークンが、元の WAG を受け付けられる時刻より後まで有効にならないようにしている（§5）。発行直後の WAG なら、有効期間 300 秒に 60 秒を足した 360 秒になる。
-- **形式**：`typ` が `at+jwt` の JWT で、RS256 で署名する（RFC 9068）。
-
-応答にリフレッシュトークンは入りません（§5）。
-ID トークンも入りません。
-`nickname` は、アクセストークンにも記録にも入れません（§10）。
-WAG の `jti` は覚えないので、同じ WAG を、有効なあいだは何度でも提示できます。
-再提示の拒否は RFC 7523 §3 では任意で、WAG で必須にするかどうかは、§9 が未解決の論点として挙げています。
-
-### Resource Server
-
-[`resource-server/src/index.ts`](./wag-draft-2-app/resource-server/src/index.ts) は、`POST /mcp` に届くリクエストごとに、まずアクセストークンを確かめます。
-
-- `Authorization: Bearer` で届いたトークンの署名を、認可サーバーの `/.well-known/jwks.json` の鍵で検証する（jose の `createRemoteJWKSet()`。取得した鍵は最大 10 分キャッシュする）
-- `iss` が `https://localhost:4002`、`aud` が `https://localhost:4003/mcp`、`typ` が `at+jwt` で、`exp` を過ぎていない
-
-どれかに落ちると、401 と `WWW-Authenticate: Bearer error="invalid_token"` を返します。
-
-通れば、そのリクエストのためだけに MCP サーバーを作り、MCP の SDK でリクエストに応答します（セッションを持たず、応答は JSON）。
-ツールは二つで、それぞれアクセストークンの `scope` を確かめます。
-
-| ツール | 要るスコープ | すること |
+| MCP サーバー | ツール | 要る scope |
 |---|---|---|
-| `list_tickets` | `tickets:read` | チケットの一覧を返す |
-| `add_comment` | `comments:write` | チケットにコメントを足す。書き手（`by`）には、アクセストークンの `sub` を記録する |
+| X | `whoami` | なし |
+| X | `list_tickets` | `tickets:read` |
+| X | `add_comment` | `comments:write` |
+| X | `close_ticket` | `tickets:write` |
+| Y | `whoami` | なし |
+| Y | `search_logs` | `logs:read` |
+| Y | `delete_logs` | `logs:write` |
 
-スコープが足りないと、ツールの結果を `isError: true` にし、`insufficient_scope: <足りないスコープ>` を返します。
-チケットは、`DB-1` の一つだけがメモリーにあります。
+### 確かめること
 
-### Agent
+| 確かめること | 作り方 | 結果 |
+|---|---|---|
+| 変換表で許可した scope だけが入る | `databases-team` の Agent が、X の `scopes_supported` の 3 つを WAG で主張する | アクセストークンの scope は `tickets:read comments:write`。`close_ticket` は 403 `insufficient_scope` |
+| 個別設定が変換表より先に効く | `databases-team` の Agent に、X で `tickets:read tickets:write` の個別設定を入れる | X は `tickets:read tickets:write`。Y は 400 `invalid_target`（変換表は見ない） |
+| 未登録の issuer | 登録していない WIP（4309）の WAG | 400 `invalid_grant` |
+| 期限切れ | `exp` を過去にした WAG | 400 `invalid_grant` |
+| jti の再利用 | 同じ WAG を X と Y に使う | X は 200、Y は 400 `invalid_grant` |
+| 許可のない resource | `frontend-team` の Agent が Y を求める | 400 `invalid_target` |
+| 表にないロール値 | `marketing` の Agent が X を求める | 400 `invalid_target` |
+| 別の issuer が出した同名ロール | Globex の `databases-team` の Agent が X を求める | 400 `invalid_target`（Globex の `auditors` は Y で 200） |
+| X 向けのトークンを Y で使う | X 向けのアクセストークンで Y を呼ぶ | Y が 401 `invalid_token` |
+| 判定の記録が残る | `GET /admin/decisions` を読む | 発行も拒否も、根拠とともに残っている |
 
-[`agent/src/index.ts`](./wag-draft-2-app/agent/src/index.ts) は、起動すると次の四つを順にして終わります。
+```text
+== 確かめること ==
+✔ 変換表で許可した scope だけがアクセストークンに入る
+    → WAG で X の scopes_supported（tickets:read comments:write tickets:write）を主張し、アクセストークンの scope は「tickets:read comments:write」。close_ticket（tickets:write）は 403 insufficient_scope
+✔ (iss, sub) の個別設定が、変換表より先に効く
+    → 個別設定 {"https://localhost:4303/mcp":["tickets:read","tickets:write"]} を入れた Agent は、X で 200（scope「tickets:read tickets:write」）、Y で 400 invalid_target（An administrator of the authorization server must act: the agent holds no permission for the requested resource）
+✔ 未登録の issuer: invalid_grant
+    → 400 invalid_grant（An administrator of the authorization server must act: no Workload Identity Provider registration matches the assertion）
+✔ 期限切れ: invalid_grant
+    → 400 invalid_grant（The platform must act: the assertion has expired）
+✔ jti の再利用: invalid_grant
+    → 1 回目（X）は 200（scope「tickets:read comments:write」）、同じ WAG の 2 回目（Y）は 400 invalid_grant（The platform must act: the assertion jti has already been used）
+✔ 許可のない resource: invalid_target
+    → X は 200（scope「tickets:read」）、Y は 400 invalid_target（An administrator of the authorization server must act: the agent holds no permission for the requested resource）
+✔ 表にないロール値: 許可にならない（invalid_target）
+    → 400 invalid_target（An administrator of the authorization server must act: the agent holds no permission for the requested resource）
+✔ 別の issuer が出した同名ロール: 許可にならない（invalid_target）
+    → Globex の databases-team は X で 400 invalid_target（An administrator of the authorization server must act: the agent holds no permission for the requested resource）。Globex の auditors は Y で 200（scope「logs:read」）
+✔ X 向けのアクセストークンを Y で使う: Y が 401（invalid_token）
+    → 401（WWW-Authenticate: Bearer error="invalid_token", error_description="the access token is invalid", resource_metadata="https://localhost:4304/.well-known/oauth-protected-resource/mcp"）
+✔ 判定の記録が残る
+    → 15 件（発行 8 件、拒否 7 件）。…
 
-1. **WAG を得る**：Workload Identity Provider の `POST /token` に、Token Exchange の形で、環境変数 `AGENT_CREDENTIAL` の資格情報（`subject_token`）、宛先の認可サーバー（`audience`）、求めるスコープ（`scope`）を送る。
-2. **メタデータを確かめる**：認可サーバーの `/.well-known/openid-configuration` の `authorization_grant_profiles_supported` に、`urn:ietf:params:oauth:grant-profile:wag` がなければ、そこで止まる（§8）。
-3. **アクセストークンを得る**：メタデータの `token_endpoint` に、`grant_type`（`jwt-bearer`）、`assertion`（WAG）、`resource` を送る。クライアント認証も `client_id` も送らない（§5）。
-4. **ツールを呼ぶ**：MCP の SDK のクライアントで、`Authorization: Bearer` を付けてリソースサーバーにつなぎ、`add_comment` と `list_tickets` を呼ぶ。
-
-成功すると、アクセストークンのクレームとチケットを表示し、終了コード 0 で終わります。
-失敗すると、`refused:` に続けて、エラーコード、`error_description`、`error_uri` を表示し、終了コード 1 で終わります。
-
-### デモの筋書き
-
-[`demo.mjs`](./wag-draft-2-app/demo.mjs) はどのロールでもなく、WAG の流れの外側で Platform の利用者と Platform がすることを代わりにします。
-Platform に `POST /agents` で Agent を作らせ、返った資格情報を `AGENT_CREDENTIAL` に入れて、Agent のアプリを Agent ごとに 1 回起動します（`npm start --workspace agent`）。
-役割を持つ 2 つの Agent が成功し、役割のない Agent が失敗したときだけ、終了コード 0 で終わります。
-
-`npm run demo` は、`concurrently` で 3 つのサーバー（`npm start`）と筋書きを並べて動かし、筋書きは `wait-on` で 3 つのポートが開くのを待ってから始めます。
-筋書きが終わると、`concurrently` がサーバーを止め、筋書きの終了コードをそのまま返します。
-
-## 認可サーバーのコードについて
-
-[`authorization-server/src/oidc-provider/`](./wag-draft-2-app/authorization-server/src/oidc-provider/) は、[maronn-openid-connect](https://github.com/maronnjapan/maronn-openid-connect) の CLI（`@maronn-openid-connect/cli`）が生成するコードです。
-手では書き換えていません。
-
-```bash
-cd authorization-server && npx maronn-oidc generate hono --enable wag-draft-02 --output ./src/oidc-provider --force
+10/10 件が期待どおり
 ```
 
-`authorization-server/package.json` は、maronn-openid-connect の次の公開版を、バージョンを固定して入れます。
+## 生成コードに入れた変更
 
-- `@maronn-openid-connect/cli` 0.19.0：上のコマンドの CLI。機能 `wag-draft-02` は、この版で入った。
-- `@maronn-openid-connect/core` 0.13.0：生成コードが使う、OpenID Provider の処理。
-- `@maronn-openid-connect/experimental` 0.0.21：生成コードの WAG の部分が使う、`@maronn-openid-connect/experimental/wag-draft-02` の検証の関数。`wag-draft-02` は、この版で入った。
+認可サーバーの WAG の処理は、生成コードの `src/oidc-provider/features/wag-draft-02/redemption.ts` にあります。
+ライブラリのドキュメントは、段を差し替えたり、間に独自の確認を挟んだりするときは、生成された `redemption.ts` を編集するよう勧めています。
+このサンプルが変えたところには、どれも `[このサンプルで足したところ]` か `[このサンプルで変えたところ]` のコメントを付けました。
 
-WAG はまだ個人ドラフトなので、機能の名前に版（`draft-02`）を入れ、実験的な機能として扱っています。
+| ファイル | 変更 | 理由 |
+|---|---|---|
+| アプリ①②の `redemption.ts` | 署名とクレームを確かめた直後に、`src/replay.ts` の `rejectReplayedWagDraft02` を呼ぶ | 生成コードは `jti` を覚えない（§9 の未決の論点）。このサンプルでは、同じ WAG の再提示を `invalid_grant` で拒否すると決めた |
+| アプリ③の `redemption.ts` | 上と同じ jti の確認に加えて、登録の方針（`permissions`）とリソース・scope の照合を、`src/policy.ts` の `decideCentralIdpGrant` に差し替え、判定を記録する | 中央 IdP の変換表と個別設定で決め、求めた scope の一部だけを発行できるようにする（生成コードは、一部でも許可していなければ `invalid_scope` にする） |
+| アプリ③の `config.ts` | 登録の型の `permissions` を `roleTable` に差し替える | 登録ごとに変換表を持たせる |
+
+`jti` は、登録の id と組にして、WAG を受け付けられる間（`exp` に時刻のずれの 60 秒を足した時刻まで）だけメモリーに覚えます。
+署名とクレームを確かめてから覚えるので、偽の WAG で他人の `jti` を使用済みにすることはできません。
 
 ## 手元で動かすための割り切り
 
-- Agent を作る `POST /agents` は、認証していない。実際の Platform では、利用者や管理者の操作にあたる。
-- Agent が Workload Identity Provider に自分を示す資格情報は、Platform が返す乱数の値である。Agent が WAG を得る方法は、仕様の範囲外である（§5）。
-- 鍵、Agent、アクセストークンの記録、チケットは、それぞれのアプリのプロセスのメモリーにあるだけで、再起動すると消える。鍵も起動のたびに作り直す。
-- リソースサーバーは、スコープが足りないことを、HTTP の 403 ではなくツールの結果のエラーで返す。
-- ほかのロールの URL と、証明書の場所（`../certs/`）は、設定ファイルや環境変数にせず、各アプリのコードに直接書いている。
+- 鍵（WIP の ES256、認可サーバーの RS256）は起動のたびにメモリーに作り、どこにも保存しません。
+- WIP の登録、変換表、個別設定、使った `jti`、判定の記録は、メモリーにだけあり、再起動すると消えます。
+- 管理者の API のトークンは、固定の値（`local-admin-token`）です。
+- 証明書は自己署名で、`localhost` だけに使えます。
+- 認可サーバーが許す時刻のずれ（60 秒）は、ライブラリの定数（`WAG_DRAFT_02_CLOCK_SKEW_SEC`）で、設定では変えられません。

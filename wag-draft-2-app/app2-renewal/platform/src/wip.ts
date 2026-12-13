@@ -1,0 +1,117 @@
+/**
+ * Workload Identity Provider（WIP）と、WAG の発行関数（draft-02 §2、§5、§5.1、§6.1）。
+ *
+ * プラットフォームの一部で、Agent のランタイムから呼ばれる関数として WAG を発行する。
+ * 署名鍵（ES256）はこのモジュールの中にだけあり、Agent には渡さない。
+ * 公開鍵は、issuer の URL 配下で、openid-configuration と JWK Set として公開する。
+ */
+import { randomUUID } from 'node:crypto';
+import { Hono } from 'hono';
+import { SignJWT, exportJWK, generateKeyPair, type JWTPayload } from 'jose';
+
+/** WAG の JOSE ヘッダーの typ（§5.1 の MUST）。この WIP は、ほかの種類の JWT にこの値を使わない。 */
+export const WAG_TYP = 'oauth-wag+jwt';
+
+/** WIP が WAG に書く、Agent についての値。ランチャーが Agent を作るときに決める。 */
+export interface AgentIdentity {
+  /** Agent Identifier（§4）。ランチャーが割り当て、別の Agent に使い回さない */
+  sub: string;
+  /** 表示のためだけの名前（§5.1）。認可の判断には使われない（§10） */
+  nickname?: string;
+}
+
+/** ランタイムが発行関数に渡す要求。 */
+export interface WagRequest {
+  /** 宛先の認可サーバーの issuer identifier。WAG の aud になる（§5.1） */
+  audience: string;
+  /** この要求で主張するスコープ（§5.1 の scope。任意） */
+  scope?: string;
+}
+
+/** WAG の JOSE ヘッダーとクレーム。 */
+export interface WagParts {
+  header: { typ: string; alg: string; kid: string };
+  claims: JWTPayload;
+}
+
+export interface WorkloadIdentityProvider {
+  issuer: string;
+  jwksUri: string;
+  /** issuer の URL 配下で公開するもの（openid-configuration と JWK Set）。 */
+  routes: Hono;
+  /** WAG の発行関数。ランチャーが、Agent ごとにその Agent の値を束縛してランタイムに渡す。 */
+  issueWag(agent: AgentIdentity, request: WagRequest): Promise<string>;
+  /**
+   * 確かめる（checks.ts）ためだけに使う、WAG の組み立てと署名。
+   * 書き換えた WAG を作るのに使う。本来の WIP は、任意のクレームに署名する関数を外に出さない。
+   */
+  forChecks: {
+    build(agent: AgentIdentity, request: WagRequest): WagParts;
+    sign(parts: WagParts): Promise<string>;
+  };
+}
+
+/**
+ * WIP を作る。
+ *
+ * 署名用の鍵の組（ES256）を作り（流れの 1）、WAG を発行してよい認可サーバー（流れの 2）を覚える。
+ */
+export async function createWorkloadIdentityProvider(options: {
+  /** この WIP の issuer identifier。https の URL（§5.1） */
+  issuer: string;
+  /** WAG を発行してよい認可サーバーの issuer identifier。ランチャーに設定する */
+  authorizationServers: readonly string[];
+  /** WAG の有効期間（秒）。短くする（§5 の SHOULD） */
+  lifetimeSeconds: number;
+}): Promise<WorkloadIdentityProvider> {
+  const { issuer, authorizationServers, lifetimeSeconds } = options;
+
+  // 流れの 1：署名用の鍵の組を作る。鍵はメモリーにだけあり、起動のたびに作り直す。
+  const { publicKey, privateKey } = await generateKeyPair('ES256');
+  const kid = `wip-key-${randomUUID()}`;
+  const jwks = { keys: [{ ...(await exportJWK(publicKey)), kid, alg: 'ES256', use: 'sig' }] };
+  const jwksUri = `${issuer}/jwks.json`;
+
+  // issuer の URL 配下で、メタデータと公開鍵を公開する（§6.1）。
+  // 認可サーバーは、登録した jwks_uri から鍵を取る。鍵を入れ替えても、認可サーバーの管理者の作業は要らない（§6.1 の SHOULD）。
+  const routes = new Hono();
+  routes.get('/.well-known/openid-configuration', (c) => c.json({ issuer, jwks_uri: jwksUri }));
+  routes.get('/jwks.json', (c) => c.json(jwks));
+
+  function build(agent: AgentIdentity, request: WagRequest): WagParts {
+    const now = Math.floor(Date.now() / 1000);
+    return {
+      header: { typ: WAG_TYP, alg: 'ES256', kid },
+      claims: {
+        iss: issuer,
+        sub: agent.sub,
+        // aud は、宛先の認可サーバーの issuer identifier を一つだけ入れる（§5.1）。
+        aud: request.audience,
+        iat: now,
+        exp: now + lifetimeSeconds,
+        // WAG ごとに違う値にする。認可サーバーは、この値で同じ WAG の再提示を見分けられる。
+        jti: randomUUID(),
+        ...(agent.nickname === undefined ? {} : { nickname: agent.nickname }),
+        ...(request.scope === undefined ? {} : { scope: request.scope }),
+      },
+    };
+  }
+
+  function sign({ header, claims }: WagParts): Promise<string> {
+    return new SignJWT(claims).setProtectedHeader(header).sign(privateKey);
+  }
+
+  return {
+    issuer,
+    jwksUri,
+    routes,
+    async issueWag(agent, request) {
+      // ランチャーに設定した認可サーバーにだけ発行する（流れの 2）。
+      if (!authorizationServers.includes(request.audience)) {
+        throw new Error(`The platform does not issue a WAG for ${request.audience}`);
+      }
+      return sign(build(agent, request));
+    },
+    forChecks: { build, sign },
+  };
+}

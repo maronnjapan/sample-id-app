@@ -14,7 +14,7 @@ import {
   createOpaqueAccessTokenIssuer,
   type AccessTokenIssuer,
   type SigningKey,
-} from '@maronn-openid-connect/core';
+} from '../../core/index.js';
 import {
   WAG_DRAFT_02_GRANT_TYPE,
   WagDraft02Error,
@@ -66,10 +66,15 @@ export type RedeemWagDraft02Dependencies = Pick<ProviderDependencies, 'accessTok
  * - `sub` と `client_id` は、どちらも `<登録の id>:<アサーションの sub>` である（draft-02 §4）。
  * - `aud` は、求められたリソースだけである（draft-02 §5 の SHOULD）。UserInfo エンドポイントは入れない。
  * - 有効期間は、設定の `accessTokenExpiresIn` と、アサーションを受け付けられる残りの時間の、短いほうである（draft-02 §5 の SHOULD NOT）。
- * - `token_type` は `Bearer` である。`dpop` の機能があっても、鍵に束縛しない。
+ * - `token_type` は `Bearer` である。`dpop` や `mtls` の機能があっても、鍵にもクライアント証明書にも束縛しない。
  * - リフレッシュトークンは発行しない（draft-02 §5 の MUST NOT）。ID トークンも発行しない。
  * - `nickname` は、トークンにもレコードにも入れない（draft-02 §10）。
  * - [このサンプルで変えたところ] 署名とクレームを確かめた WAG の `jti` を覚え、同じアサーションの再提示を `invalid_grant` で拒否する（draft-02 §9。src/replay.ts）。リソースと scope の判定で拒否した WAG も、使用済みになる。
+ *
+ * 設定の `requireSenderConstrainedAccessTokens` が `true` の OP では、WAG を引き換えない。
+ * その OP は送信者制約のあるアクセストークンだけを発行し（FAPI 2.0 Security Profile §5.3.2.1）、WAG のアクセストークンは送信者制約のない `Bearer` だからである。
+ * アサーションを検証する前に、400 の `invalid_request` で拒否する。対処すべき側は、設定を決めた認可サーバーの管理者である。
+ * `typ` がほかの値のアサーションをほかの機能へ渡すことは、設定が `true` でも変わらない。
  *
  * 失敗したときの `error_description` は、誰が対処すべきか（認可サーバーの管理者か、プラットフォームか）で始まる（draft-02 §7）。
  * `wagDraft02Config.errorUris` に対処すべき側のリンクがあれば、`error_uri` に入れる。
@@ -85,7 +90,9 @@ export type RedeemWagDraft02Dependencies = Pick<ProviderDependencies, 'accessTok
  * @spec WAG draft-02 §6.2
  * @spec WAG draft-02 §7
  * @spec RFC 7523 §2.1
+ * @spec FAPI 2.0 Security Profile §5.3.2.1
  * @throws {TokenEndpointError} 400 の `invalid_grant`、`invalid_request`、`invalid_scope`、`invalid_target`: アサーションやリクエストが検証を通らないとき
+ * @throws {TokenEndpointError} 400 の `invalid_request`: 設定の `requireSenderConstrainedAccessTokens` が `true` のとき
  */
 export async function redeemPresentedWagDraft02(
   deps: RedeemWagDraft02Dependencies,
@@ -103,6 +110,17 @@ export async function redeemPresentedWagDraft02(
     Object.assign(decision, contextOfPresentedWag(wagRequest, assertion.claims));
 
     const config = deps.config;
+
+    // 送信者制約のあるアクセストークンだけを発行する設定の OP では、WAG を引き換えない（FAPI 2.0 Security Profile §5.3.2.1）。
+    // WAG で発行するアクセストークンは、DPoP の鍵にもクライアント証明書にも束縛しない `Bearer` だからである。
+    // 設定を決めるのは認可サーバーの管理者なので、対処すべき側は管理者である（draft-02 §7 の SHOULD）。
+    if (config.requireSenderConstrainedAccessTokens) {
+      throw new WagDraft02Error(
+        'invalid_request',
+        'administrator',
+        'this authorization server issues only sender-constrained access tokens, and the access token of a Workload Authorization Grant is a Bearer token',
+      );
+    }
 
     // 登録の一覧が、一つのアサーションが二つ以上の登録に一致しない形であることを確かめる（draft-02 §6.1 の MUST）。
     // 落ちるのは設定の誤りなので、500 の `server_error` になる。

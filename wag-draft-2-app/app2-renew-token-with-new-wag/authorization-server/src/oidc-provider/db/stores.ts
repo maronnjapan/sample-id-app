@@ -26,7 +26,7 @@ import {
   TokenErrorCode,
   type AuthTransactionStore,
   type UserClaims,
-} from '@maronn-openid-connect/core';
+} from '../core/index.js';
 import type {
   AccessTokenStorage,
   AuthSessionStorage,
@@ -45,7 +45,7 @@ import { verifyPassword } from './users.js';
 /**
  * メモリ上のデータに読み書きする OP のストアを返す。
  *
- * 返すのは、トランザクション、認可コード、アクセストークン、リフレッシュトークン、ログインの結果、ブラウザのセッション、同意、ユーザー、外部の ID プロバイダでのログイン、使用済みのクライアントアサーションの `jti` のストアである。
+ * 返すのは、トランザクション、認可コード、アクセストークン、リフレッシュトークン、ログインの結果、ブラウザのセッションとそこでログインしたクライアント、同意、ユーザー、外部の ID プロバイダでのログイン、使用済みのクライアントアサーションの `jti` のストアである。
  * 有効期限のあるエントリーは読むときに有効期限を確かめ、期限切れなら返さずに取り除く。
  *
  * 返したストアの `authCodeStore.consume()` と `refreshTokenStore.consume()` は、使用済みか見つからない認可コードとトークンには `TokenError`（`invalid_grant`）を投げる。
@@ -180,8 +180,18 @@ export function createProviderStores(db: MemoryDatabase): ProviderStores {
       const entry = db.browserSessions.get(sessionId);
       return entry ? { ...entry } : undefined;
     },
+    // `Set` は加えた順を保ち、同じクライアントを二度加えても一つだけ持つ。
+    addClient(sessionId, clientId) {
+      const clients = db.browserSessionClients.get(sessionId) ?? new Set<string>();
+      clients.add(clientId);
+      db.browserSessionClients.set(sessionId, clients);
+    },
+    listClients(sessionId) {
+      return [...(db.browserSessionClients.get(sessionId) ?? [])];
+    },
     delete(sessionId) {
       db.browserSessions.delete(sessionId);
+      db.browserSessionClients.delete(sessionId);
     },
   };
 

@@ -8,7 +8,7 @@
  * places it below the form. The method serves the rest of its sign-in itself,
  * on a route of its own feature.
  */
-import type { AuthTransaction } from '@maronn-openid-connect/core';
+import type { AuthTransaction } from '../../core/index.js';
 import type { ProviderDependencies } from '../../dependencies.js';
 
 export interface LoginMethod<TDisplay = unknown> {

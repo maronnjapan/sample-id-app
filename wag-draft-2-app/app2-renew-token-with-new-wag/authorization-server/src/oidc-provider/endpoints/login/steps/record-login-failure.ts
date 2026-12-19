@@ -1,4 +1,4 @@
-import { handleLoginFailure, type AuthTransaction } from '@maronn-openid-connect/core';
+import { handleLoginFailure, type AuthTransaction } from '../../../core/index.js';
 import { step } from '../../step.js';
 import type { ProviderDependencies } from '../../../dependencies.js';
 

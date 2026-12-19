@@ -2,7 +2,7 @@ import {
   resolveClientForAuthorization,
   validateRegisteredRedirectUris,
   type ClientInfo,
-} from '@maronn-openid-connect/core';
+} from '../../../core/index.js';
 import type { AuthorizationRequestInput } from '../outcome.js';
 import { step } from '../../step.js';
 import type { ProviderDependencies } from '../../../dependencies.js';

@@ -6,7 +6,7 @@
  * change the screen while preserving these fields.
  */
 import { Hono } from 'hono';
-import { buildTransactionPath } from '@maronn-openid-connect/core';
+import { buildTransactionPath } from '../../core/index.js';
 import { features } from '../../features/enabled.js';
 import { loginMethodViewsOf } from '../../features/feature.js';
 import { renderErrorPage } from '../../pages/errors.js';

@@ -6,7 +6,7 @@ import {
   validatePromptNoneConsent,
   requiresReauthentication,
   type SessionInfo,
-} from '@maronn-openid-connect/core';
+} from '../../../core/index.js';
 import type { ProviderDependencies } from '../../../dependencies.js';
 import { resolveGrantableScopes } from '../../../scopes.js';
 import type { SessionRequestInput } from '../../../session.js';

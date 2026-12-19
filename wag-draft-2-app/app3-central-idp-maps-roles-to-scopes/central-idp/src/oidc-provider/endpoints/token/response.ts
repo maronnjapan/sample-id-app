@@ -2,7 +2,7 @@
  * What the token endpoint reads and answers, and the failure a step answers
  * with a fixed response.
  */
-import type { TokenRequestParams } from '@maronn-openid-connect/core';
+import type { TokenRequestParams } from '../../core/index.js';
 
 /**
  * The form parameters of a token request: the fields OIDC Core / OAuth 2.1

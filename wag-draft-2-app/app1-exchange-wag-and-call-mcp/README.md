@@ -226,5 +226,5 @@ WAG の中身は次のとおりです。
 | [`agent-platform/src/report.ts`](./agent-platform/src/report.ts) | 引数でケースを選んで動かし、結果と動きの記録を出す |
 | [`authorization-server/src/index.ts`](./authorization-server/src/index.ts) | 認可サーバーの起動と、WIP の登録 |
 | [`authorization-server/src/replay.ts`](./authorization-server/src/replay.ts) | 使った `jti` を覚え、同じ WAG の再提示を拒否する |
-| `authorization-server/src/oidc-provider/` | CLI の生成コード（[変えたところ](../../README.md#生成コードに入れた変更)） |
+| `authorization-server/src/oidc-provider/` | CLI の生成コード（core を含む。[変えたところ](../../README.md#生成コードに入れた変更)） |
 | [`mcp-server/src/index.ts`](./mcp-server/src/index.ts) | MCP サーバー |

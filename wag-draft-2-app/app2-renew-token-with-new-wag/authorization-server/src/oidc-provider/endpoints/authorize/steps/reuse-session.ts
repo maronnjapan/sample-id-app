@@ -2,7 +2,7 @@ import {
   type AuthTransaction,
   requiresReauthentication,
   type SessionInfo,
-} from '@maronn-openid-connect/core';
+} from '../../../core/index.js';
 import { buildTransactionCookie } from '../../../cookies.js';
 import type { ProviderDependencies } from '../../../dependencies.js';
 import { resolveGrantableScopes } from '../../../scopes.js';

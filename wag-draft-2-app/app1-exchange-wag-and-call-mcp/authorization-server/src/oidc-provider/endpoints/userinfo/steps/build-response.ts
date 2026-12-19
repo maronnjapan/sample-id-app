@@ -4,7 +4,7 @@ import {
   generateUserInfoJwt,
   selectSigningKeyByAlg,
   type SigningKey,
-} from '@maronn-openid-connect/core';
+} from '../../../core/index.js';
 import type { RegisteredClient } from '../../../config.js';
 import { type UserInfoEndpointResponse, UserInfoEndpointError } from '../response.js';
 import { step } from '../../step.js';
@@ -53,6 +53,9 @@ export async function buildUserInfoResponse(
   const userinfoSigningKeys = (deps.userinfoSigningKeys as SigningKey[] | undefined) ?? [];
   let selectedUserinfoKey: SigningKey;
   try {
+    if (deps.config.requiredResponseSigningAlg && deps.config.requiredResponseSigningAlg !== requestedUserinfoAlg) {
+      throw new Error('Unsupported UserInfo signing algorithm');
+    }
     selectedUserinfoKey = selectSigningKeyByAlg(userinfoSigningKeys, requestedUserinfoAlg);
   } catch {
     throw new UserInfoEndpointError({

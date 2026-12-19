@@ -20,7 +20,8 @@ import {
   validateAcrValuesParameter,
   responseTypeIncludes,
   type ValidatedAuthorizationRequest,
-} from '@maronn-openid-connect/core';
+} from '../../../core/index.js';
+import { isPublicClientRejected } from '../../../confidential-clients.js';
 import { features } from '../../../features/enabled.js';
 import { tokenGrantsOf } from '../../../features/feature.js';
 import { findUnsupportedScopes } from '../../../scopes.js';
@@ -48,6 +49,9 @@ export const meta = step({
  * 検証はそれぞれ core の独立した関数で、OIDC Core 1.0 §3.1.2 の順に呼ぶ。
  * 検証を一つ外すにはその呼び出しを消し、独自の処理を足すには二つの検証の間に差し込む。
  *
+ * 設定の `requireConfidentialClients` が `true` なら、最初に、パブリッククライアントのリクエストを `unauthorized_client` で拒否する。
+ * 設定の `requireSenderConstrainedAccessTokens` が `true` なら、`token` を含む `response_type` を `unsupported_response_type` で拒否する（`supportedResponseTypes()` がそれらを除く）。
+ *
  * `scope` に `openid` を求めるかは、設定の `requireOpenIdScope` で決まる。
  * 求めない（既定）なら、`openid` のないリクエストを OpenID Connect ではない OAuth 2.0 の認可リクエストとして受け付ける。
  *
@@ -61,6 +65,7 @@ export const meta = step({
  * @spec OAuth 2.1 §4.1.1
  * @spec OAuth 2.1 §7.5
  * @spec RFC 6749 §3.3
+ * @spec FAPI 2.0 Security Profile §5.3.2.1
  */
 export async function validateAuthorizationRequestParams(
   deps: Pick<ProviderDependencies, 'config'>,
@@ -84,6 +89,17 @@ export async function validateAuthorizationRequestParams(
   const effectiveParams = input.effectiveParams ?? params;
   const config = deps.config;
 
+  // 機密クライアントだけを受ける設定（`requireConfidentialClients`）では、パブリッククライアントの認可リクエストを拒否する（FAPI 2.0 Security Profile §5.3.2.1）。
+  // `redirect_uri` は確かめてあるので、エラーはクライアントへリダイレクトで返す（RFC 6749 §4.1.2.1）。
+  if (isPublicClientRejected(config, client)) {
+    throw new AuthorizationError(
+      AuthorizationErrorCode.UnauthorizedClient,
+      'This authorization server supports confidential clients only',
+      redirectUri,
+      state,
+    );
+  }
+
   // `registration` には対応していないので拒否する（OIDC Core 1.0 §6.3）。
   // `request` は、前のステップでリクエストオブジェクトを処理したとき（`effectiveParams` があるとき）だけ通し、それ以外は拒否する。
   // `request_uri` は、request-object の機能の `fetch-request-uri` のステップが取得して `request` に置き換えるので、ここに残っているのは取得しなかった（機能がないか、取得を無効にした）ものであり、`request_uri_not_supported` で拒否する。
@@ -96,7 +112,8 @@ export async function validateAuthorizationRequestParams(
 
   // `response_type` が、OP の応答するレスポンスタイプのどれかで、しかもクライアントに登録されていることを確かめる。
   // OP が応答するのは、`code` と、機能が応答するレスポンスタイプ（`response-type.ts` の `supportedResponseTypes()`）である。
-  const responseType = validateResponseType(params, client, redirectUri, state, supportedResponseTypes());
+  // 送信者制約のないトークンを発行しない設定（`requireSenderConstrainedAccessTokens`）では、`token` を含むレスポンスタイプに応答しない（FAPI 2.0 Security Profile §5.3.2.1）。
+  const responseType = validateResponseType(params, client, redirectUri, state, supportedResponseTypes(config));
 
   // `scope` がクエリにある（OIDC Core 1.0 §6.1）ことを確かめ、スコープを取り出す。
   // 設定の `requireOpenIdScope` が `true` なら、`openid` を含まないリクエストを `invalid_scope` で拒否する（同 §3.1.2.1）。

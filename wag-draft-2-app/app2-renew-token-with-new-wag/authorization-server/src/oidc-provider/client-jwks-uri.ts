@@ -21,7 +21,7 @@ import {
   type ClientJwksUriCache,
   type ClientJwksUriLoadOptions,
   type ClientKeyResolver,
-} from '@maronn-openid-connect/core';
+} from './core/index.js';
 import type { ClientRegistration, ProviderConfig, RegisteredClient } from './config.js';
 import type { ProviderDependencies } from './dependencies.js';
 

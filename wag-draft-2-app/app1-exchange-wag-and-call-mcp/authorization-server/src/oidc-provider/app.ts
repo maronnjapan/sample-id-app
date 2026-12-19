@@ -11,7 +11,7 @@ import {
   type SigningKey,
   type SigningKeyProvider,
   type TokenClientResolver,
-} from '@maronn-openid-connect/core';
+} from './core/index.js';
 import { createProviderConfig, type ProviderConfig } from './config.js';
 import { createCorsMiddleware } from './cors.js';
 import type { BaseProviderDependencies, ProviderDependencies } from './dependencies.js';

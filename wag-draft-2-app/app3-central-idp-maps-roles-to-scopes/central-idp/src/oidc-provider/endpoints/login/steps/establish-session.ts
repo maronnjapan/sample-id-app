@@ -1,4 +1,4 @@
-import { generateRandomString } from '@maronn-openid-connect/core';
+import { generateRandomString } from '../../../core/index.js';
 import { step } from '../../step.js';
 import type { ProviderDependencies } from '../../../dependencies.js';
 

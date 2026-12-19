@@ -7,10 +7,12 @@
  * adds to the provider settings, the grants it answers at the token
  * endpoint, the response types it answers at /authorize besides code, the
  * response modes it restores at /consent, the login methods it shows on the
- * login page and the headers it lets browser-based clients send to and read
- * from the protected endpoints (CORS). These are the hooks; the rest of the
- * provider reads them through the functions below and never imports a
- * feature.
+ * login page, the headers it lets browser-based clients send to and read
+ * from the protected endpoints (CORS), and whether it identifies the browser
+ * sessions to the clients, what it adds to a successful authorization
+ * response of a browser session and what it does when the logout endpoint
+ * ends one. These are the hooks; the rest of the provider reads them through
+ * the functions below and never imports a feature.
  *
  * Logic that runs inside one of the provider's pipelines is not a hook: the
  * pipeline.ts of that endpoint calls the step of the feature in a block whose
@@ -73,6 +75,66 @@ export type FeatureContext =
   | Readonly<Partial<ProviderDependencies>>
   | ((input: FeatureContextInput) => Partial<ProviderDependencies> | Promise<Partial<ProviderDependencies>>);
 
+/** The successful authorization response a session.authorizationResponse hook adds to. */
+export interface SessionAuthorizationResponseInput {
+  /** The client the response goes to. */
+  clientId: string;
+  /** The redirect URI the response goes to. */
+  redirectUri: string;
+  /**
+   * The session id of the session cookie of the browser session the End-User
+   * was authenticated with. Whoever holds it is signed in as the End-User, so
+   * it never leaves the provider as it is.
+   */
+  sessionId: string;
+}
+
+/** What the features add to a successful authorization response. */
+export interface AuthorizationResponseExtras {
+  /**
+   * Parameters the response carries besides its own (session_state, OIDC
+   * Session Management 1.0 §2), in every response mode: they are added
+   * before the response mode encodes the response.
+   */
+  parameters: Record<string, string>;
+  /** Set-Cookie values the HTTP response of the authorization response carries. */
+  cookies: string[];
+}
+
+/**
+ * The dependencies a session.ended hook reads: the settings, the registered
+ * clients (their logout URIs), the ID Token signing keys (a logout token is
+ * signed like the ID Tokens of its client) and the fetch for the URLs a
+ * client registered.
+ */
+export type SessionEndedDependencies = Pick<
+  ProviderDependencies,
+  'config' | 'clientResolver' | 'idTokenSigningKeys' | 'outboundFetch'
+>;
+
+/** The browser session the logout endpoint ended, as a session.ended hook reads it. */
+export interface SessionEndedInput {
+  /**
+   * The session id of the session cookie. Whoever holds it is signed in as
+   * the End-User, so it never leaves the provider: send sid instead.
+   */
+  sessionId: string;
+  /** The sid of the session, as its ID Tokens carry it (sessionIdClaimOf() of session.ts). */
+  sid: string;
+  /** The End-User of the session. */
+  subject: string;
+  /** The clients the session logged into (BrowserSessionStorage.listClients()), without duplicates and in no set order. */
+  clientIds: readonly string[];
+}
+
+/** What a session.ended hook adds to the answer of the logout endpoint. */
+export interface SessionEndedResult {
+  /** Set-Cookie values the answer carries. */
+  cookies?: string[];
+  /** URIs the logout page opens, one iframe each (OIDC Front-Channel Logout 1.0 §3). */
+  frontchannelLogoutUris?: string[];
+}
+
 export interface Feature {
   /** The id of --enable / --disable. */
   readonly id: string;
@@ -123,6 +185,29 @@ export interface Feature {
   readonly cors?: {
     readonly allowHeaders?: readonly string[];
     readonly exposeHeaders?: readonly string[];
+  };
+  /** What the feature needs of the browser sessions (the session_id cookie, session.ts). */
+  readonly session?: {
+    /**
+     * true: the provider puts sid into the ID Tokens it issues for a browser
+     * session and records the clients the session logged into
+     * (BrowserSessionStorage.addClient()), so the logout endpoint knows whom
+     * to tell when it ends the session.
+     */
+    readonly identifiesSessions?: boolean;
+    /**
+     * Called for every successful authorization response of a browser
+     * session (the authorization code, and the tokens of the Implicit and
+     * Hybrid Flows, with or without the consent screen; never an error
+     * response): what it returns is added to that response.
+     */
+    readonly authorizationResponse?: (input: SessionAuthorizationResponseInput) => Promise<Partial<AuthorizationResponseExtras>>;
+    /**
+     * Called after the logout endpoint deleted a browser session, with the
+     * clients the session had logged into: a feature that notifies them does
+     * it here.
+     */
+    readonly ended?: (deps: SessionEndedDependencies, input: SessionEndedInput) => Promise<SessionEndedResult>;
   };
 }
 
@@ -263,4 +348,72 @@ export function loginMethodsOf(features: readonly Feature[]): LoginMethod[] {
  */
 export function loginMethodViewsOf(features: readonly Feature[]): LoginMethodView[] {
   return features.flatMap((feature) => feature.loginMethodViews ?? []);
+}
+
+/**
+ * 機能のどれかがブラウザのセッションをクライアントに示すなら `true` を返す。
+ *
+ * `true` のとき、OP はブラウザのセッションで発行する ID トークンに `sid` を入れ、そのセッションでログインしたクライアントを記録する。
+ * どの機能も `session.identifiesSessions` を `true` にしなければ `false` を返し、ID トークンもストアの中身も、この機能のない OP と同じになる。
+ *
+ * @spec OIDC Front-Channel Logout 1.0 §3
+ * @spec OIDC Back-Channel Logout 1.0 §2.1
+ */
+export function identifiesSessionsOf(features: readonly Feature[]): boolean {
+  return features.some((feature) => feature.session?.identifiesSessions === true);
+}
+
+/**
+ * 成功の認可レスポンスに機能が足すパラメーターと Cookie を、機能の `session.authorizationResponse` を機能の順に呼んで返す。
+ *
+ * 前の機能が終わってから次の機能を呼ぶ。
+ * パラメーターは機能の順に重ね、同じ名前は後の機能の値を使う。
+ * Cookie は機能の順につなぐ。
+ * どの機能もフックを持たなければ、空のパラメーターと空の配列を返す。
+ * 機能のフックが投げたエラーは、そのまま呼び出し側へ投げる。
+ *
+ * @spec OpenID Connect Session Management 1.0 §2
+ */
+export async function authorizationResponseExtrasOf(
+  features: readonly Feature[],
+  input: SessionAuthorizationResponseInput,
+): Promise<AuthorizationResponseExtras> {
+  const parameters: Record<string, string> = {};
+  const cookies: string[] = [];
+  for (const feature of features) {
+    const authorizationResponse = feature.session?.authorizationResponse;
+    if (authorizationResponse === undefined) continue;
+    const extras = await authorizationResponse(input);
+    Object.assign(parameters, extras.parameters);
+    cookies.push(...(extras.cookies ?? []));
+  }
+  return { parameters, cookies };
+}
+
+/**
+ * ログアウトのエンドポイントがブラウザのセッションを削除した後に、機能の `session.ended` を呼び、返った値をつないで返す。
+ *
+ * 機能の順に一つずつ呼び、前の機能が終わってから次の機能を呼ぶ。
+ * 返すのは、応答に付ける `Set-Cookie` の値（`cookies`）と、ログアウトの画面が iframe で開く URI（`frontchannelLogoutUris`）で、どちらも機能の順に並べる。
+ * どの機能も `ended` を持たなければ、どちらも空の配列を返す。
+ * 機能の `ended` が投げたエラーは、そのまま呼び出し側へ投げる。
+ *
+ * @spec OIDC Back-Channel Logout 1.0 §2.3
+ * @spec OIDC Front-Channel Logout 1.0 §3
+ */
+export async function sessionEndedOf(
+  features: readonly Feature[],
+  deps: SessionEndedDependencies,
+  input: SessionEndedInput,
+): Promise<{ cookies: string[]; frontchannelLogoutUris: string[] }> {
+  const cookies: string[] = [];
+  const frontchannelLogoutUris: string[] = [];
+  for (const feature of features) {
+    const ended = feature.session?.ended;
+    if (ended === undefined) continue;
+    const result = await ended(deps, input);
+    cookies.push(...(result.cookies ?? []));
+    frontchannelLogoutUris.push(...(result.frontchannelLogoutUris ?? []));
+  }
+  return { cookies, frontchannelLogoutUris };
 }

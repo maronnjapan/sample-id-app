@@ -12,7 +12,7 @@
  * client's redirect_uris (§9.1). The views escape every value they put into
  * an attribute.
  */
-import type { ClientResolver } from '@maronn-openid-connect/core';
+import type { ClientResolver } from './core/index.js';
 import type { ProviderConfig, RegisteredClient } from './config.js';
 
 /** The client as the login and consent pages show it. */

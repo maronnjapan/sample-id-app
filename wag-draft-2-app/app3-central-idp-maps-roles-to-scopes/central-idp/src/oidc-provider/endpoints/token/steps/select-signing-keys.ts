@@ -1,4 +1,4 @@
-import { selectSigningKeyByAlg, type SigningKey } from '@maronn-openid-connect/core';
+import { selectSigningKeyByAlg, type SigningKey } from '../../../core/index.js';
 import type { RegisteredClient } from '../../../config.js';
 import { TokenEndpointError } from '../response.js';
 import { step } from '../../step.js';
@@ -26,7 +26,7 @@ export const meta = step({
  * @spec OIDC Dynamic Client Registration 1.0 §2
  */
 export async function selectTokenSigningKeys(
-  deps: Pick<ProviderDependencies, 'tokenClientResolver' | 'signingKeys' | 'idTokenSigningKeys'>,
+  deps: Pick<ProviderDependencies, 'tokenClientResolver' | 'signingKeys' | 'idTokenSigningKeys'> & Partial<Pick<ProviderDependencies, 'config'>>,
   authenticatedClientId: string,
 ): Promise<{ signingKey: SigningKey; idTokenSigningKey: SigningKey }> {
   const tokenClientResolver = deps.tokenClientResolver;
@@ -40,9 +40,11 @@ export async function selectTokenSigningKeys(
   const registeredClient = (await tokenClientResolver.findClient(authenticatedClientId)) as
     | RegisteredClient
     | null;
-  const requestedIdTokenAlg = registeredClient?.idTokenSignedResponseAlg;
+  const required = deps.config?.requiredResponseSigningAlg;
+  const requestedIdTokenAlg = registeredClient?.idTokenSignedResponseAlg ?? required;
   let idTokenSigningKey: SigningKey;
   try {
+    if (required && required !== requestedIdTokenAlg) throw new Error('Unsupported ID Token signing algorithm');
     idTokenSigningKey = selectSigningKeyByAlg(idTokenSigningKeys, requestedIdTokenAlg);
   } catch {
     throw new TokenEndpointError({

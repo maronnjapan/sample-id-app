@@ -14,7 +14,7 @@
  * posts. The pages turn either into HTTP (respondToClient() in
  * pages/authorization-response.tsx).
  */
-import type { AuthTransaction } from '@maronn-openid-connect/core';
+import { appendAuthorizationResponse, type AuthTransaction } from '../../core/index.js';
 import { features } from '../../features/enabled.js';
 import type { ProviderDependencies } from '../../dependencies.js';
 import { responseModesOf } from '../../features/feature.js';
@@ -63,7 +63,7 @@ export type ResponseModeTransaction = AuthTransaction & { responseMode?: string 
  */
 export function restoreResponseMode(
   deps: ProviderDependencies,
-  transaction: ResponseModeTransaction,
+  transaction: Pick<ResponseModeTransaction, 'clientId' | 'responseMode'>,
 ): AuthorizationResponseMode | undefined {
   const name = transaction.responseMode;
   if (name === undefined) return undefined;
@@ -89,10 +89,10 @@ export function plainQueryResponse(
   parameters: AuthorizationResponseParameters,
   issuer: string,
 ): AuthorizationResponse {
-  const url = new URL(redirectUri);
+  const query = new URLSearchParams();
   for (const [name, value] of Object.entries(parameters)) {
-    if (value) url.searchParams.set(name, value);
+    if (value) query.set(name, value);
   }
-  url.searchParams.set('iss', issuer);
-  return { method: 'redirect', location: url.toString() };
+  query.set('iss', issuer);
+  return { method: 'redirect', location: appendAuthorizationResponse(redirectUri, query) };
 }

@@ -21,6 +21,7 @@ import type { EndpointResponse, ResponseHeaders } from './response.js';
 export type { ProviderDependencies } from '../dependencies.js';
 export type { ProviderEdge } from '../edge.js';
 export type { EndpointResponse, ResponseHeaders } from './response.js';
+export type { TokenBinding } from '../token-binding.js';
 
 /** The request context key setRequestContext() (app.ts) puts the dependencies under. */
 export const PROVIDER_DEPENDENCIES_KEY = 'provider';

@@ -12,7 +12,7 @@ import type {
   AuthorizationCodeInfo,
   RefreshTokenInfo,
   UserClaims,
-} from '@maronn-openid-connect/core';
+} from '../core/index.js';
 import type { ClientRegistration } from '../config.js';
 import type { AuthSessionInfo, BrowserSessionInfo, UpstreamLogin } from '../store.js';
 
@@ -26,6 +26,8 @@ export interface MemoryDatabase {
   authSessions: Map<string, AuthSessionInfo>;
   /** By session id. */
   browserSessions: Map<string, BrowserSessionInfo>;
+  /** The client_ids each browser session logged into, in the order it did, by session id. */
+  browserSessionClients: Map<string, Set<string>>;
   /** The granted scopes, by subject, then client_id. */
   consentScopes: Map<string, Map<string, Set<string>>>;
   /** The grants issued under a consent, by subject, then client_id. */
@@ -61,6 +63,7 @@ export function createEmptyDatabase(): MemoryDatabase {
     refreshTokens: new Map(),
     authSessions: new Map(),
     browserSessions: new Map(),
+    browserSessionClients: new Map(),
     consentScopes: new Map(),
     consentGrants: new Map(),
     users: new Map(),

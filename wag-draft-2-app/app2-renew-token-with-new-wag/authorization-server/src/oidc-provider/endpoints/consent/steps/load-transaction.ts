@@ -1,4 +1,4 @@
-import { getAuthTransaction, validateTransactionId, type AuthTransaction } from '@maronn-openid-connect/core';
+import { getAuthTransaction, validateTransactionId, type AuthTransaction } from '../../../core/index.js';
 import { parseTransactionId, urlTransactionIdOf, type TransactionReference } from '../../../cookies.js';
 import type { ProviderDependencies } from '../../../dependencies.js';
 import { type ConsentError, transactionErrorOutcome } from '../screen.js';

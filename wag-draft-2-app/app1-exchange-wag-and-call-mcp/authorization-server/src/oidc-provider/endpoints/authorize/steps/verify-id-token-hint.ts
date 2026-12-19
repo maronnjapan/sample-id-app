@@ -2,7 +2,7 @@ import {
   type AuthTransaction,
   validateIdTokenHint,
   IdTokenHintError,
-} from '@maronn-openid-connect/core';
+} from '../../../core/index.js';
 import { idTokenHintJwks } from '../../../id-token-hint-jwks.js';
 import { type AuthorizationOutcome, buildErrorResponse } from '../outcome.js';
 import type { AuthorizationResponseMode } from '../response-mode.js';

@@ -3,14 +3,17 @@
  *
  * 認可サーバーが発行したアクセストークンだけを受け付ける。WAG も WIP も知らない。
  * アクセストークンは、認可サーバーの JWK Set で署名を検証し、issuer、aud、期限を確かめる。
+ * 受けたリクエストと応答、検証の結果は、動きの記録に残す（src/trace.ts）。
  */
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:https';
 import { serve } from '@hono/node-server';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
+import { explainJwtError } from '@wag-sample/trace';
 import { Hono } from 'hono';
 import { createRemoteJWKSet, jwtVerify, type JWTPayload } from 'jose';
+import { mcpServer, tracer } from './trace.js';
 
 /** この MCP サーバーの URL。アクセストークンの aud と比べる。 */
 const RESOURCE = 'https://localhost:4103/mcp';
@@ -27,16 +30,27 @@ const tickets = [{ id: 'DB-1', title: 'Migrate the orders table' }];
  */
 async function verifyAccessToken(authorization: string | undefined): Promise<JWTPayload | 'missing' | 'invalid'> {
   const token = authorization?.match(/^Bearer (.+)$/i)?.[1];
-  if (token === undefined) return 'missing';
-  const verified = await jwtVerify(token, authorizationServerKeys, {
-    issuer: AUTHORIZATION_SERVER,
-    audience: RESOURCE,
-    typ: 'at+jwt',
-  }).catch(() => undefined);
-  return verified?.payload ?? 'invalid';
+  if (token === undefined) {
+    mcpServer.note('Authorization ヘッダーに、アクセストークンがない');
+    return 'missing';
+  }
+  try {
+    const { payload } = await jwtVerify(token, authorizationServerKeys, {
+      issuer: AUTHORIZATION_SERVER,
+      audience: RESOURCE,
+      typ: 'at+jwt',
+    });
+    mcpServer.note(`アクセストークンを確かめた（署名、iss、aud、期限、typ）: sub ${payload.sub}、scope ${payload.scope}`);
+    return payload;
+  } catch (error) {
+    mcpServer.note(`アクセストークンを受け付けない: ${explainJwtError(error)}`);
+    return 'invalid';
+  }
 }
 
 const app = new Hono();
+// 受けたリクエストと応答を記録する（動きを見るためだけ）。
+app.use(tracer.middleware(mcpServer.party));
 
 app.post(new URL(RESOURCE).pathname, async (c) => {
   const payload = await verifyAccessToken(c.req.header('authorization'));
@@ -70,4 +84,5 @@ serve({
   createServer,
   serverOptions: { key: readFileSync('../../certs/localhost-key.pem'), cert: readFileSync('../../certs/localhost.pem') },
 });
-console.log(`resource server: ${RESOURCE}`);
+mcpServer.startup(`ツール whoami、list_tickets を出す。アクセストークンは、認可サーバー ${AUTHORIZATION_SERVER} の JWK Set で確かめる`);
+mcpServer.startup(`待ち受けを始めた: ${RESOURCE}`);

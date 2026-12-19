@@ -69,6 +69,8 @@ npm run app2
 
 WAG の期限切れを確かめるために 70 秒あまり待つので、終わるまでに 1 分半ほどかかります。
 すべて期待どおりなら `4/4 件が期待どおり` と表示し、終了コード 0 で終わります。
+その間、どのロールが何をしたかを端末に表示し、終わる前に `traces/app2.html` にまとめます。
+ブラウザで開くと、リクエストと各ロールの処理を、シーケンス図で一歩ずつ見られます（[動きを見る](../../README.md#動きを見る)）。
 
 サーバーを起動したままにして、`agent-platform` だけを動かすこともできます。
 
@@ -94,21 +96,61 @@ cd app2-renew-token-with-new-wag/agent-platform && npm start
 WAG の有効期間は 10 秒ですが、認可サーバーは時刻のずれを 60 秒まで許すので、WAG が拒否されるのは `exp` から 60 秒を過ぎてから（`exp` の 61 秒後から）です。
 そのため「WAG 切れ」は、WAG を作ってから 10 + 60 + 1 = 71 秒待って交換します（待つ間に、ほかの 3 件を確かめます）。
 
+確かめることは、1 件ずつ区切りの見出し、作り方、期待を表示してから実行し、最後に期待どおりだったかを表示します。
+「アクセストークン切れ」では、401 を受けた Agent が、認可サーバーを見つけ直さずに WAG を作り直し、交換して送り直すところが見えます。
+
 ```text
-[Agent Ticket triage] 401 を受け取った（resource_metadata="https://localhost:4203/.well-known/oauth-protected-resource/mcp"）
-[Agent Ticket triage] 保護リソースメタデータ https://localhost:4203/.well-known/oauth-protected-resource/mcp から認可サーバー https://localhost:4202 を見つけ、メタデータ https://localhost:4202/.well-known/oauth-authorization-server で WAG への対応を確かめた
-[Agent Ticket triage] 401 を受けて、WAG を作って交換した（expires_in=5, scope=tickets:read）
-[Agent Ticket triage] 1 回だけ再試行した → 200
-…
-== 確かめること ==
-✔ 初回: トークンなしで 401（error なし）→ AS を見つける → 交換 → 再試行で成功
-    → 401（error なし） → AS を発見（https://localhost:4202） → WAG を作って交換 → 再試行 200
-✔ アクセストークン切れ: 401（invalid_token）→ 見つけ直さずに交換 → 再試行で成功
-    → 期限の 1 秒後に呼んだ: 401（invalid_token） → WAG を作って交換 → 再試行 200
-✔ 期限前の作り直し: 期限の前に作り直し、401 が出ない
-    → 残りが 2 秒を切ってから呼んだ: 期限前に WAG を作って交換（401 なし）
-✔ WAG 切れ: 作ってから交換するまでを WAG の期限より長く空けると、AS が 400（invalid_grant）を返す
-    → 作ってから 71 秒後に交換した: 400 invalid_grant（The platform must act: the assertion has expired）
+[agent-platform] == 確かめること 2: アクセストークン切れ ==
+[agent-platform] 作り方: 期限の前に作り直さない Agent で、期限の 1 秒後に呼ぶ
+[agent-platform] 期待: 401（invalid_token）→ 見つけ直さずに交換 → 再試行で 200
+[agent-platform] 確かめること: アクセストークンの期限の 1 秒後まで、6.0 秒待つ
+[agent-platform] Agent「Lazy agent」: ツール whoami を呼ぶ
+[mcp] POST /mcp（tools/call whoami）（Agent「Lazy agent」から）
+[mcp]   アクセストークンを受け付けない: 期限切れ（exp は 2 秒前）。error="invalid_token" の 401 を返す
+[mcp]   → 401 invalid_token（WWW-Authenticate: Bearer error="invalid_token", error_description="the access token has expired", resource_metadata="https://localhost:4203/.well-known/oauth-protected-resource/mcp"）
+[agent-platform] Agent「Lazy agent」: 401 を受けた（WWW-Authenticate: Bearer error="invalid_token", error_description="the access token has expired", resource_metadata="https://localhost:4203/.well-known/oauth-protected-resource/mcp"）
+[agent-platform] Agent「Lazy agent」: 認可サーバーは、前に確かめた https://localhost:4202 を使う（見つけ直さない）
+[agent-platform] Agent「Lazy agent」: 発行関数で、新しい WAG を作る（aud は https://localhost:4202、scope は tickets:read）
+[agent-platform] WIP: WAG に署名した: typ oauth-wag+jwt、iss https://localhost:4201、sub agent/60ea8c79...、aud https://localhost:4202、scope tickets:read、jti 11d1ca8c...、9 秒後に切れる
+[agent-platform] Agent「Lazy agent」: WAG を jwt-bearer グラントでトークンエンドポイントに出す（resource は https://localhost:4203/mcp）
+[as] POST /token（Agent「Lazy agent」から）
+[as]   WAG を受け取った（署名はまだ確かめていない）: typ oauth-wag+jwt、iss https://localhost:4201、sub agent/60ea8c79...、aud https://localhost:4202、scope tickets:read、jti 11d1ca8c...、9 秒後に切れる
+[as]   WAG は登録 acme-platform に一致し、その登録の鍵で署名を確かめた。typ、aud、期限などのクレームも合っている
+[as]   jti 11d1ca8c... を使用済みとして覚えた
+[as]   登録 acme-platform の方針: この WIP の Agent には、どれにも scope tickets:read と resource https://localhost:4203/mcp を許可する
+[as]   アクセストークンを発行した: sub acme-platform:agent/60ea8c79...、aud https://localhost:4203/mcp、scope tickets:read、4 秒後に切れる
+[as]   → 200 access_token
+[agent-platform] Agent「Lazy agent」: アクセストークンを受け取った: expires_in 5 秒、aud https://localhost:4203/mcp、scope tickets:read、refresh_token はない
+[agent-platform] Agent「Lazy agent」: 同じリクエストを、新しいアクセストークンで 1 回だけ送り直す
+[mcp] POST /mcp（tools/call whoami）（Agent「Lazy agent」から）
+[mcp]   アクセストークンを確かめた（署名、iss、aud、期限、typ）: sub acme-platform:agent/60ea8c79...、scope tickets:read
+[mcp]   → 200 tools/call whoami の結果
+[agent-platform] Agent「Lazy agent」: 送り直した結果: 200
+[agent-platform] Agent「Lazy agent」: ツール whoami の結果: {"sub":"acme-platform:agent/60ea8c79...","scope":"tickets:read","exp":1797651851}
+[agent-platform] → ✔ 期待どおり: 期限の 1 秒後に呼んだ: 401（invalid_token） → WAG を作って交換 → 再試行 200
+```
+
+見出しと結果の行だけを抜き出すと、次のとおりです。
+
+```text
+== 確かめること 1: 初回 ==
+→ ✔ 期待どおり: 401（error なし） → AS を発見（https://localhost:4202） → WAG を作って交換 → 再試行 200
+== 確かめること 2: アクセストークン切れ ==
+→ ✔ 期待どおり: 期限の 1 秒後に呼んだ: 401（invalid_token） → WAG を作って交換 → 再試行 200
+== 確かめること 3: 期限前の作り直し ==
+→ ✔ 期待どおり: 残りが 2 秒を切ってから呼んだ: 期限前に WAG を作って交換（401 なし）
+== 確かめること 4: WAG 切れ ==
+→ ✔ 期待どおり: 作ってから 71 秒後に交換した: 400 invalid_grant（The platform must act: the assertion has expired）
+```
+
+最後に、結果をまとめて表示します。
+
+```text
+== 確かめることの結果 ==
+✔ 初回
+✔ アクセストークン切れ
+✔ 期限前の作り直し
+✔ WAG 切れ
 
 4/4 件が期待どおり
 ```

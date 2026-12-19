@@ -13,6 +13,7 @@ import {
   type WagDraft02Claims,
   type WagDraft02Registration,
 } from '@maronn-openid-connect/experimental/wag-draft-02';
+import { centralIdp } from './trace.js';
 
 /** 変換表。ロールの値ごとに、MCP サーバー（リソース）と、そこで許可する scope を書く。 */
 export type RoleTable = Record<string, Record<string, readonly string[]>>;
@@ -64,14 +65,21 @@ export function decideCentralIdpGrant(options: {
   if (individual !== undefined) {
     permitted = scopesFor(individual, resource);
     basis = { source: 'agent-permissions' };
+    centralIdp.note(
+      `${wagDraft02AgentSubject(registration, claims.sub)} には (iss, sub) の個別設定があるので、変換表は見ない。${resource} で許可する scope: ${listOrNone(permitted)}`,
+    );
   } else {
     const roles = Array.isArray(claims.roles) ? claims.roles.filter((role): role is string => typeof role === 'string') : [];
     const usedRoles = roles.filter((role) => Object.hasOwn(registration.roleTable, role));
     const ignoredRoles = roles.filter((role) => !Object.hasOwn(registration.roleTable, role));
     permitted = [...new Set(usedRoles.flatMap((role) => scopesFor(registration.roleTable[role] ?? {}, resource)))];
     basis = { source: 'role-table', usedRoles, ignoredRoles };
+    centralIdp.note(
+      `登録 ${registration.id} の変換表で roles を変換する。表にあるロール: ${listOrNone(usedRoles)}、表にない（無視する）ロール: ${listOrNone(ignoredRoles)}。${resource} で許可する scope: ${listOrNone(permitted)}`,
+    );
   }
   if (permitted.length === 0) {
+    centralIdp.note(`${resource} で許可する scope がないので、invalid_target で拒否する`);
     throw Object.assign(
       new WagDraft02Error('invalid_target', 'administrator', 'the agent holds no permission for the requested resource'),
       { basis },
@@ -86,6 +94,7 @@ export function decideCentralIdpGrant(options: {
   const fromRequest = splitScope(options.scope);
   const notAsserted = asserted === undefined ? [] : fromRequest.filter((value) => !asserted.includes(value));
   if (notAsserted.length > 0) {
+    centralIdp.note(`トークンリクエストの scope のうち ${notAsserted.join(' ')} は、WAG が主張していない。invalid_scope で拒否する`);
     throw Object.assign(
       new WagDraft02Error('invalid_scope', 'platform', `the assertion does not assert the requested scope: ${notAsserted.join(' ')}`),
       { basis },
@@ -95,12 +104,23 @@ export function decideCentralIdpGrant(options: {
   const requested = fromRequest.length > 0 ? fromRequest : (asserted ?? []);
   const scope = requested.length === 0 ? [...permitted] : [...new Set(requested.filter((value) => permitted.includes(value)))];
   if (scope.length === 0) {
+    centralIdp.note(`求められた scope ${requested.join(' ')} に、許可したものがない。invalid_scope で拒否する`);
     throw Object.assign(
       new WagDraft02Error('invalid_scope', 'administrator', 'the agent holds no permission for the requested scope'),
       { basis },
     );
   }
+  centralIdp.note(
+    requested.length === 0
+      ? `scope は求められていないので、許可した ${scope.join(' ')} をすべて発行する`
+      : `求められた scope ${requested.join(' ')}（${fromRequest.length > 0 ? 'トークンリクエストの scope' : 'WAG の scope'}）のうち、許可した ${scope.join(' ')} を発行する`,
+  );
   return { resource, scope, basis };
+}
+
+/** 動きの記録に書くため、値の一覧を一つの文字列にする。 */
+function listOrNone(values: readonly string[]): string {
+  return values.length === 0 ? 'なし' : values.join(' ');
 }
 
 /**

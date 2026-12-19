@@ -18,6 +18,8 @@ export interface SigningKeyPair {
   /** 公開鍵の JWK。kid、alg、use を付けてある */
   publicJwk: JWK & { kid: string };
   kid: string;
+  /** 鍵をどう用意したか（起動時に書き留める。例: ファイル ../../certs/app1-wip-key.pem から読んだ） */
+  origin: string;
 }
 
 export async function loadSigningKey(options: {
@@ -27,11 +29,14 @@ export async function loadSigningKey(options: {
 }): Promise<SigningKeyPair> {
   const { alg, file } = options;
   let privateKey: CryptoKey;
+  let origin: string;
   if (file !== undefined && existsSync(file)) {
     privateKey = await importPKCS8(readFileSync(file, 'utf8'), alg, { extractable: true });
+    origin = `ファイル ${file} から読んだ`;
   } else {
     ({ privateKey } = await generateKeyPair(alg, { extractable: true }));
     if (file !== undefined) writeFileSync(file, await exportPKCS8(privateKey), { mode: 0o600 });
+    origin = file === undefined ? '作った（メモリーにだけある）' : `作ってファイル ${file} に保存した`;
   }
 
   // 秘密鍵の JWK から、公開鍵のメンバーだけを取り出す。
@@ -39,5 +44,5 @@ export async function loadSigningKey(options: {
   const publicMembers: JWK =
     jwk.kty === 'EC' ? { kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y } : { kty: jwk.kty, n: jwk.n, e: jwk.e };
   const kid = await calculateJwkThumbprint(publicMembers);
-  return { privateKey, publicJwk: { ...publicMembers, kid, alg, use: 'sig' }, kid };
+  return { privateKey, publicJwk: { ...publicMembers, kid, alg, use: 'sig' }, kid, origin };
 }

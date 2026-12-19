@@ -15,6 +15,7 @@
     "@hono/node-server": "^2.1.11",
     "@maronn-openid-connect/core": "0.13.0",
     "@maronn-openid-connect/experimental": "0.0.21",
+    "@wag-sample/trace": "*",
     "hono": "^4.13.13",
     "jose": "^6.3.1"
   },

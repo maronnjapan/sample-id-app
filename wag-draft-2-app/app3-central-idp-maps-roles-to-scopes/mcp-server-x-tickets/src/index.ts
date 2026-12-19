@@ -10,9 +10,11 @@ import { createServer } from 'node:https';
 import { serve } from '@hono/node-server';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
+import { explainJwtError } from '@wag-sample/trace';
 import { Hono } from 'hono';
 import { createRemoteJWKSet, errors, jwtVerify, type JWTPayload } from 'jose';
 import { z } from 'zod';
+import { mcpServer, tracer } from './trace.js';
 
 /** この MCP サーバーの URL。アクセストークンの aud と比べる。 */
 const RESOURCE = 'https://localhost:4303/mcp';
@@ -39,12 +41,17 @@ async function verifyAccessToken(
   authorization: string | undefined,
 ): Promise<{ payload: JWTPayload } | { error?: { description: string } }> {
   const token = authorization?.match(/^Bearer (.+)$/i)?.[1];
-  if (token === undefined) return {};
+  if (token === undefined) {
+    mcpServer.note('Authorization ヘッダーに、アクセストークンがない。error を付けない 401 で、保護リソースメタデータを案内する');
+    return {};
+  }
   try {
     // aud がこの MCP サーバーであることを確かめる。ほかの MCP サーバー向けのアクセストークンは、ここで落ちる。
     const { payload } = await jwtVerify(token, centralIdpKeys, { issuer: CENTRAL_IDP, audience: RESOURCE, typ: 'at+jwt' });
+    mcpServer.note(`アクセストークンを確かめた（署名、iss、aud、期限、typ）: sub ${payload.sub}、scope ${payload.scope}`);
     return { payload };
   } catch (error) {
+    mcpServer.note(`アクセストークンを受け付けない: ${explainJwtError(error)}。error="invalid_token" の 401 を返す`);
     const description = error instanceof errors.JWTExpired ? 'the access token has expired' : 'the access token is invalid';
     return { error: { description } };
   }
@@ -58,6 +65,8 @@ function challenge(params: Record<string, string>): string {
 }
 
 const app = new Hono();
+// 受けたリクエストと応答を記録する（動きを見るためだけ）。
+app.use(tracer.middleware(mcpServer.party));
 
 app.get(new URL(RESOURCE_METADATA).pathname, (c) =>
   c.json({
@@ -86,6 +95,9 @@ app.post(new URL(RESOURCE).pathname, async (c) => {
     if (message?.method !== 'tools/call') continue;
     const required = requiredScope(message.params?.name);
     if (required !== undefined && !granted.includes(required)) {
+      mcpServer.note(
+        `ツール ${message.params?.name} には ${required} が要るが、アクセストークンの scope は ${payload.scope}。403 insufficient_scope を返す`,
+      );
       return c.json({ error: 'insufficient_scope' }, 403, {
         'WWW-Authenticate': challenge({
           error: 'insufficient_scope',
@@ -94,6 +106,11 @@ app.post(new URL(RESOURCE).pathname, async (c) => {
         }),
       });
     }
+    mcpServer.note(
+      required === undefined
+        ? `ツール ${message.params?.name} は scope を求めない`
+        : `ツール ${message.params?.name} に要る ${required} は、アクセストークンの scope にある`,
+    );
   }
   // 念のため、ツールの中でも scope を確かめる。上の確認をすり抜けるリクエストがあっても、ツールは動かない。
   const ensureScope = (tool: string): void => {
@@ -139,4 +156,6 @@ serve({
   createServer,
   serverOptions: { key: readFileSync('../../certs/localhost-key.pem'), cert: readFileSync('../../certs/localhost.pem') },
 });
-console.log(`MCP server X: ${RESOURCE} (metadata: ${RESOURCE_METADATA})`);
+mcpServer.startup(`ツール whoami（scope なし）、list_tickets（tickets:read）、add_comment（comments:write）、close_ticket（tickets:write）を出す。アクセストークンは、中央 IdP ${CENTRAL_IDP} の JWK Set で確かめる`);
+mcpServer.startup(`保護リソースメタデータを ${RESOURCE_METADATA} で公開する。authorization_servers は ${CENTRAL_IDP}`);
+mcpServer.startup(`待ち受けを始めた: ${RESOURCE}`);

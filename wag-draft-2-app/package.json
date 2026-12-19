@@ -6,6 +6,7 @@
     "node": ">=22"
   },
   "workspaces": [
+    "trace",
     "app1-exchange-wag-and-call-mcp/*",
     "app2-renew-token-with-new-wag/*",
     "app3-central-idp-maps-roles-to-scopes/*"

@@ -5,14 +5,17 @@
  * - 保護リソースメタデータ（RFC 9728）。authorization_servers で、アクセストークンを発行する認可サーバーを案内する。
  * - 401 の WWW-Authenticate に、保護リソースメタデータの URL（resource_metadata）を入れる（RFC 9728 §5.1）。
  *   トークンがないときは error を付けず、無効か期限切れのときは error="invalid_token" を付ける（RFC 6750 §3.1）。
+ * 受けたリクエストと応答、検証の結果は、動きの記録に残す（src/trace.ts）。
  */
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:https';
 import { serve } from '@hono/node-server';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
+import { explainJwtError } from '@wag-sample/trace';
 import { Hono } from 'hono';
 import { createRemoteJWKSet, errors, jwtVerify, type JWTPayload } from 'jose';
+import { mcpServer, tracer } from './trace.js';
 
 /** この MCP サーバーの URL。アクセストークンの aud と比べ、保護リソースメタデータの resource にも書く。 */
 const RESOURCE = 'https://localhost:4203/mcp';
@@ -30,21 +33,28 @@ async function verifyAccessToken(
 ): Promise<{ payload: JWTPayload } | { error?: { description: string } }> {
   const token = authorization?.match(/^Bearer (.+)$/i)?.[1];
   // トークンを送っていないリクエスト。error は付けない（RFC 6750 §3.1）。
-  if (token === undefined) return {};
+  if (token === undefined) {
+    mcpServer.note('Authorization ヘッダーに、アクセストークンがない。error を付けない 401 で、保護リソースメタデータを案内する');
+    return {};
+  }
   try {
     const { payload } = await jwtVerify(token, authorizationServerKeys, {
       issuer: AUTHORIZATION_SERVER,
       audience: RESOURCE,
       typ: 'at+jwt',
     });
+    mcpServer.note(`アクセストークンを確かめた（署名、iss、aud、期限、typ）: sub ${payload.sub}、scope ${payload.scope}`);
     return { payload };
   } catch (error) {
+    mcpServer.note(`アクセストークンを受け付けない: ${explainJwtError(error)}。error="invalid_token" の 401 を返す`);
     const description = error instanceof errors.JWTExpired ? 'the access token has expired' : 'the access token is invalid';
     return { error: { description } };
   }
 }
 
 const app = new Hono();
+// 受けたリクエストと応答を記録する（動きを見るためだけ）。
+app.use(tracer.middleware(mcpServer.party));
 
 // 保護リソースメタデータ（RFC 9728 §2、§3）。Agent は、ここから認可サーバーを知る。
 app.get(new URL(RESOURCE_METADATA).pathname, (c) =>
@@ -92,4 +102,6 @@ serve({
   createServer,
   serverOptions: { key: readFileSync('../../certs/localhost-key.pem'), cert: readFileSync('../../certs/localhost.pem') },
 });
-console.log(`resource server: ${RESOURCE} (metadata: ${RESOURCE_METADATA})`);
+mcpServer.startup(`ツール whoami、list_tickets を出す。アクセストークンは、認可サーバー ${AUTHORIZATION_SERVER} の JWK Set で確かめる`);
+mcpServer.startup(`保護リソースメタデータを ${RESOURCE_METADATA} で公開する。authorization_servers は ${AUTHORIZATION_SERVER}`);
+mcpServer.startup(`待ち受けを始めた: ${RESOURCE}`);

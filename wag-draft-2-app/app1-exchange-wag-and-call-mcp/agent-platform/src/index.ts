@@ -4,14 +4,17 @@
  * このプロセスが Agent Platform である。WIP（WAG の発行関数）、ランチャー、Agent のランタイムが、同じプロセスの中にある。
  * WIP の openid-configuration と JWK Set は、このプロセスが HTTPS で公開する。
  * 流れをひととおり動かしたあと、「確かめること」を実行し、すべて期待どおりなら終了コード 0 で終わる。
+ * 終わる前に、各プロセスの動きの記録を、ブラウザで一歩ずつ見られる ../../traces/app1.html にまとめる。
  */
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:https';
 import { serve } from '@hono/node-server';
-import { decodeJwt, runAgent, type AgentConfig } from './agent.js';
+import { writeViewer } from '@wag-sample/trace';
+import { runAgent, type AgentConfig } from './agent.js';
 import { runChecks } from './checks.js';
 import { createLauncher } from './launcher.js';
-import { printResults, show } from './report.js';
+import { printResults } from './report.js';
+import { LANES, tracer } from './trace.js';
 import { createWorkloadIdentityProvider } from './wip.js';
 
 /** WIP の issuer identifier。https の URL でなければならない（draft-02 §5.1）。 */
@@ -32,6 +35,7 @@ const wip = await createWorkloadIdentityProvider({
   lifetimeSeconds: 45,
   // 鍵はファイルに置き、次に動かしたときも同じ鍵を使う。npm run app1:servers で起動したままの認可サーバーが、キャッシュした鍵で検証できる。
   keyFile: '../../certs/app1-wip-key.pem',
+  party: { lane: 'wip', name: 'WIP' },
 });
 const server = serve({
   fetch: wip.routes.fetch,
@@ -39,30 +43,30 @@ const server = serve({
   createServer,
   serverOptions: tls,
 });
-show('WIP', { issuer: wip.issuer, openid_configuration: `${WIP_ISSUER}/.well-known/openid-configuration`, jwks_uri: wip.jwksUri });
+tracer.as({ lane: 'wip', name: 'WIP' }).note(`openid-configuration と JWK Set（${wip.jwksUri}）を公開した`);
 
+tracer.chapter(
+  '流れをひととおり動かす',
+  'ランチャーが Agent を作り、Agent が WAG をアクセストークンに引き換えて、MCP サーバーのツールを呼ぶ',
+);
 // 流れの 4：ランチャーが Agent を作り、sub を割り当てる。
 const launcher = createLauncher(wip);
 const agent = launcher.launch({ nickname: 'Ticket triage' });
-show('ランチャー：Agent を作った', { sub: agent.sub, nickname: agent.nickname });
 
 // 流れの 5〜9：Agent のランタイムが、認可サーバーを見つけ、WAG を作り、アクセストークンに引き換え、MCP サーバーを呼ぶ。
 const config: AgentConfig = { authorizationServer: AUTHORIZATION_SERVER, resource: RESOURCE, scope: 'tickets:read' };
-const { authorizationServer, wag, token, whoami, tickets } = await runAgent(agent, config);
-show('Agent：認可サーバーのメタデータ', {
-  url: authorizationServer.metadataUrl,
-  issuer: authorizationServer.metadata.issuer,
-  token_endpoint: authorizationServer.tokenEndpoint,
-  grant_types_supported: authorizationServer.metadata.grant_types_supported,
-  authorization_grant_profiles_supported: authorizationServer.metadata.authorization_grant_profiles_supported,
-});
-show('Agent：発行関数で作った WAG', decodeJwt(wag));
-show('Agent：トークンエンドポイントの応答（access_token は復号して表示）', {
-  status: token.status,
-  body: { ...token.body, access_token: decodeJwt(token.body.access_token) },
-});
-show('Agent：MCP サーバーのツールの結果', { whoami, list_tickets: tickets });
+await runAgent(agent, config);
 
+tracer.chapter('確かめることの準備', '確かめることに使う Agent を作り、トークンエンドポイントを認可サーバーのメタデータから見つけておく');
 const ok = printResults(await runChecks({ wip, agent: launcher.launch({ nickname: 'Check agent' }), config }));
+
+const viewer = writeViewer({
+  directory: '../../traces/app1',
+  output: '../../traces/app1.html',
+  since: tracer.startedAt,
+  title: 'アプリ① WAG を交換して MCP サーバーを呼ぶ',
+  lanes: LANES,
+});
+console.log(`\n動きの記録: ${viewer}\n（ブラウザで開くと、リクエストと各ロールの処理を、シーケンス図で一歩ずつ見られる）`);
 server.close();
 process.exit(ok ? 0 : 1);

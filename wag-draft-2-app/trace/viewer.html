@@ -1,0 +1,835 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>動きの記録</title>
+<!--
+  動きの記録を、一歩ずつ見るためのページ。
+  trace/src/viewer.ts が、各プロセスの記録をこのファイルの trace-data に埋め込んで、traces/<アプリ>.html に書き出す。
+  ほかのファイルもネットワークも使わない。記録の文字列は、すべて textContent で入れる（HTML として解釈しない）。
+-->
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #ffffff;
+    --pane: #f6f8fa;
+    --border: #d0d7de;
+    --text: #1f2328;
+    --muted: #656d76;
+    --accent: #0969da;
+    --lifeline: #c4cad1;
+    --current: rgba(255, 214, 0, 0.30);
+    --current-edge: #d4a72c;
+    --related: rgba(9, 105, 218, 0.07);
+    --hover: rgba(140, 149, 159, 0.10);
+    --line: #424a53;
+    --line-response: #6e7781;
+    --line-error: #cf222e;
+    --line-call: #8250df;
+    --note-bg: #ffffff;
+    --note-inner-bg: #f6f8fa;
+    --startup-bg: #f0f6ff;
+    --chapter-bg: #eef1f4;
+    --activation: rgba(9, 105, 218, 0.10);
+    --activation-edge: rgba(9, 105, 218, 0.35);
+    --ok: #1a7f37;
+    --ok-bg: #dafbe1;
+    --ng: #cf222e;
+    --ng-bg: #ffebe9;
+    --code-bg: #f6f8fa;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0d1117;
+      --pane: #161b22;
+      --border: #30363d;
+      --text: #e6edf3;
+      --muted: #8d96a0;
+      --accent: #4493f8;
+      --lifeline: #3d444d;
+      --current: rgba(187, 128, 9, 0.30);
+      --current-edge: #bb8009;
+      --related: rgba(68, 147, 248, 0.10);
+      --hover: rgba(177, 186, 196, 0.08);
+      --line: #c9d1d9;
+      --line-response: #8d96a0;
+      --line-error: #f85149;
+      --line-call: #ab7df8;
+      --note-bg: #161b22;
+      --note-inner-bg: #1c2128;
+      --startup-bg: #121d2f;
+      --chapter-bg: #1c2128;
+      --activation: rgba(68, 147, 248, 0.15);
+      --activation-edge: rgba(68, 147, 248, 0.45);
+      --ok: #3fb950;
+      --ok-bg: rgba(46, 160, 67, 0.15);
+      --ng: #f85149;
+      --ng-bg: rgba(248, 81, 73, 0.15);
+      --code-bg: #161b22;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    font: 13px/1.55 system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", Meiryo, sans-serif;
+    color: var(--text);
+    background: var(--bg);
+  }
+  button, select { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  pre, code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-size: 12px; }
+
+  /* 上の帯 */
+  header {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px;
+    padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--pane);
+  }
+  header h1 { margin: 0; font-size: 16px; }
+  header .description { margin: 2px 0 0; color: var(--muted); font-size: 12px; }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-left: auto; }
+  .controls button {
+    padding: 4px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg);
+  }
+  .controls button:hover { border-color: var(--accent); }
+  .controls button.primary { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+  .controls select { padding: 3px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); }
+  .controls label { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); }
+  #position { min-width: 7em; text-align: center; font-variant-numeric: tabular-nums; color: var(--muted); }
+  .keys { color: var(--muted); font-size: 12px; }
+  kbd {
+    display: inline-block; min-width: 1.6em; padding: 0 4px; border: 1px solid var(--border); border-bottom-width: 2px;
+    border-radius: 4px; background: var(--bg); font: 11px/1.6 ui-monospace, monospace; text-align: center;
+  }
+
+  main { display: grid; grid-template-columns: 250px minmax(480px, 1fr) minmax(360px, 36%); min-height: 0; }
+
+  /* 左：区切り */
+  #chapters { overflow: auto; border-right: 1px solid var(--border); background: var(--pane); padding: 10px 8px 24px; }
+  #chapters h2, #details h2 { margin: 2px 6px 8px; font-size: 12px; color: var(--muted); font-weight: 600; }
+  #chapter-list { list-style: none; margin: 0; padding: 0; }
+  #chapter-list button {
+    display: grid; grid-template-columns: 18px 1fr; gap: 0 4px; width: 100%; padding: 6px 6px; text-align: left;
+    border: 1px solid transparent; border-radius: 6px; background: none;
+  }
+  #chapter-list button:hover { background: var(--hover); }
+  #chapter-list li.current button { background: var(--bg); border-color: var(--current-edge); }
+  #chapter-list .mark { font-weight: 700; color: var(--muted); }
+  #chapter-list .mark.ok { color: var(--ok); }
+  #chapter-list .mark.ng { color: var(--ng); }
+  #chapter-list .chapter-name { font-weight: 600; }
+  #chapter-list small { grid-column: 2; color: var(--muted); font-size: 11px; line-height: 1.45; }
+  .legend { margin: 18px 6px 0; padding-top: 10px; border-top: 1px solid var(--border); color: var(--muted); font-size: 11px; }
+  .legend div { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
+  .legend i { display: inline-block; width: 34px; height: 0; border-top: 2px solid var(--line); }
+  .legend i.response { border-top-style: dashed; border-color: var(--line-response); }
+  .legend i.call { border-color: var(--line-call); }
+  .legend i.error { border-top-style: dashed; border-color: var(--line-error); }
+  .legend b { display: inline-block; width: 34px; text-align: center; }
+  .legend b::before { content: ''; display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+  .legend s { display: inline-block; width: 34px; text-align: center; text-decoration: none; }
+  .legend s::before { content: ''; display: inline-block; width: 8px; height: 16px; vertical-align: middle; background: var(--activation); border: 1px solid var(--activation-edge); }
+
+  /* 中央：シーケンス図 */
+  /* --lanes-height は、列の名前が折り返したときに、いちばん高い列に合わせて JS が決める */
+  #stage { position: relative; overflow: auto; --lanes-height: 54px; }
+  #lanes {
+    position: sticky; top: 0; z-index: 5; height: var(--lanes-height);
+    background: var(--bg); border-bottom: 1px solid var(--border);
+  }
+  /*
+   * 列が多くても名前を省略しない（MCP サーバー X と Y を見分けられるように、折り返す）。
+   * 名前は空白でだけ折り返し（「サーバ／ー」のように切らない）、URL は : と / のあとで折り返す（renderLanes）。
+   */
+  .lane-head {
+    position: absolute; top: 7px; transform: translateX(-50%); text-align: center; font-weight: 600; font-size: 12px;
+    line-height: 1.3; word-break: keep-all;
+  }
+  .lane-head .swatch { display: inline-block; width: 8px; height: 8px; margin-right: 4px; border-radius: 50%; vertical-align: 1px; }
+  .lane-head small { display: block; color: var(--muted); font-weight: 400; font-size: 10.5px; overflow-wrap: anywhere; }
+  #diagram { position: relative; padding: 4px 0 45vh; }
+  .layer { position: absolute; inset: 0; pointer-events: none; }
+  .lifeline { position: absolute; top: 0; bottom: 0; border-left: 1px dashed var(--lifeline); }
+  .activation {
+    position: absolute; width: 9px; margin-left: -4px; background: var(--activation);
+    border: 1px solid var(--activation-edge); border-radius: 2px;
+  }
+  .row { position: relative; cursor: pointer; scroll-margin: calc(var(--lanes-height) + 16px) 0 60px; }
+  .row:hover { background: var(--hover); }
+  .row.related { background: var(--related); }
+  .row.current { background: var(--current); box-shadow: inset 3px 0 0 var(--current-edge); }
+  .row.future { opacity: 0.25; }
+  .row.future:hover { opacity: 0.6; }
+
+  .row.arrow { height: 36px; }
+  .arrow .line { position: absolute; top: 25px; height: 0; border-top: 2px solid var(--line); }
+  .arrow.response .line, .arrow.return .line { border-top-style: dashed; border-color: var(--line-response); }
+  .arrow.error .line { border-color: var(--line-error); }
+  .arrow.call .line, .arrow.return .line { border-color: var(--line-call); }
+  .arrow .line::after { content: ''; position: absolute; top: -6px; border: 5px solid transparent; }
+  .arrow.right .line::after { right: -2px; border-right-width: 0; border-left: 9px solid var(--line); }
+  .arrow.left .line::after { left: -2px; border-left-width: 0; border-right: 9px solid var(--line); }
+  .arrow.response.right .line::after { border-left-color: var(--line-response); }
+  .arrow.response.left .line::after { border-right-color: var(--line-response); }
+  .arrow.error.right .line::after { border-left-color: var(--line-error); }
+  .arrow.error.left .line::after { border-right-color: var(--line-error); }
+  .arrow.call.right .line::after, .arrow.return.right .line::after { border-left-color: var(--line-call); }
+  .arrow.call.left .line::after, .arrow.return.left .line::after { border-right-color: var(--line-call); }
+  .arrow.self .line { width: 3% !important; height: 14px; top: 14px; border: 2px solid var(--line); border-left: none; border-radius: 0 6px 6px 0; }
+  .arrow.self .line::after { display: none; }
+  .arrow .label {
+    position: absolute; top: 3px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px;
+  }
+  .arrow .label span { padding: 0 5px; border-radius: 3px; background: var(--bg); }
+  .row.current .label span { background: transparent; }
+  .arrow.error .label { color: var(--line-error); font-weight: 600; }
+  .arrow.call .label, .arrow.return .label { color: var(--line-call); }
+  .arrow .who { color: var(--muted); font-size: 11px; }
+
+  .row.note { height: 27px; }
+  .note .dot { position: absolute; top: 9px; width: 9px; height: 9px; margin-left: -4px; border-radius: 50%; }
+  .note .box {
+    position: absolute; top: 3px; height: 21px; padding: 0 8px; line-height: 19px; font-size: 12px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    border: 1px solid var(--border); border-left-width: 3px; border-radius: 4px; background: var(--note-bg);
+  }
+  .note.flip .box { border-left-width: 1px; border-right-width: 3px; }
+  .note.inner .box { background: var(--note-inner-bg); }
+  .note.startup .box { background: var(--startup-bg); }
+
+  .row.chapter {
+    display: flex; align-items: baseline; gap: 12px; height: 46px; margin-top: 8px; padding: 12px 14px 0;
+    background: var(--chapter-bg); border-top: 1px solid var(--border); border-bottom: 1px solid var(--border);
+    white-space: nowrap; overflow: hidden;
+  }
+  .chapter .title { font-weight: 700; font-size: 13.5px; }
+  .chapter .lines { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+
+  .row.verdict { height: 34px; }
+  .verdict .pill {
+    position: absolute; top: 5px; left: 10px; max-width: calc(100% - 20px); padding: 1px 12px; border-radius: 999px;
+    font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .verdict.ok .pill { color: var(--ok); background: var(--ok-bg); border: 1px solid var(--ok); }
+  .verdict.ng .pill { color: var(--ng); background: var(--ng-bg); border: 1px solid var(--ng); }
+
+  /* 右：詳細 */
+  #details { overflow: auto; border-left: 1px solid var(--border); padding: 12px 16px 40px; }
+  .crumb { color: var(--muted); font-size: 12px; margin-bottom: 6px; }
+  .headline { display: flex; align-items: baseline; gap: 8px; margin: 4px 0 10px; }
+  .headline h3 { margin: 0; font-size: 15px; }
+  .tag {
+    flex: none; padding: 0 7px; border-radius: 4px; font-size: 11px; font-weight: 600; color: var(--bg); background: var(--muted);
+  }
+  .tag.request { background: var(--line); }
+  .tag.response { background: var(--line-response); }
+  .tag.error { background: var(--line-error); }
+  .tag.call, .tag.return { background: var(--line-call); }
+  .tag.note { background: var(--accent); }
+  .tag.ok { background: var(--ok); }
+  .tag.ng { background: var(--ng); }
+  .note-text { margin: 0 0 12px; padding: 8px 10px; border-left: 3px solid var(--accent); background: var(--pane); border-radius: 4px; font-size: 13.5px; white-space: pre-wrap; }
+  dl.meta { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0 0 12px; font-size: 12px; }
+  dl.meta dt { color: var(--muted); }
+  dl.meta dd { margin: 0; word-break: break-all; }
+  section.block { margin: 14px 0; }
+  section.block > h4 { margin: 0 0 6px; padding-bottom: 3px; font-size: 12.5px; border-bottom: 1px solid var(--border); }
+  h5 { margin: 10px 0 4px; font-size: 12px; color: var(--muted); }
+  pre { margin: 0 0 8px; padding: 8px 10px; overflow: auto; background: var(--code-bg); border: 1px solid var(--border); border-radius: 6px; white-space: pre-wrap; word-break: break-all; }
+  pre.startline { font-weight: 600; }
+  table.kv { width: 100%; border-collapse: collapse; margin: 0 0 8px; font-size: 12px; }
+  table.kv th, table.kv td { padding: 3px 6px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+  table.kv th { width: 30%; color: var(--muted); font-weight: 600; word-break: break-all; }
+  table.kv td { word-break: break-all; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  table.kv td .hint { display: block; color: var(--muted); font-family: system-ui, sans-serif; font-size: 11px; }
+  .jwt { margin: 8px 0 12px; padding: 8px 10px; border: 1px solid var(--border); border-left: 3px solid var(--line-call); border-radius: 6px; }
+  .jwt h5 { margin-top: 2px; color: var(--text); }
+  .jwt .part { margin: 6px 0 2px; color: var(--muted); font-size: 11px; font-weight: 600; }
+  details { margin: 4px 0 8px; }
+  details summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+  .description { margin: 0 0 8px; padding: 6px 10px; border-radius: 6px; background: var(--pane); font-size: 12.5px; word-break: break-word; }
+  ul.timeline { list-style: none; margin: 0; padding: 0; }
+  ul.timeline li { margin: 2px 0; }
+  button.link {
+    display: block; width: 100%; padding: 3px 6px; text-align: left; border: 1px solid transparent; border-radius: 4px;
+    background: none; font-size: 12px;
+  }
+  button.link:hover { border-color: var(--border); background: var(--hover); }
+  button.link .kind { display: inline-block; min-width: 7.5em; margin-right: 6px; color: var(--muted); font-size: 11px; }
+  .verdict-detail { padding: 10px 12px; border-radius: 6px; font-size: 13.5px; }
+  .verdict-detail.ok { background: var(--ok-bg); color: var(--ok); }
+  .verdict-detail.ng { background: var(--ng-bg); color: var(--ng); }
+  .empty { padding: 40px; color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1 id="title">動きの記録</h1>
+    <p class="description" id="description"></p>
+  </div>
+  <div class="controls">
+    <button id="prev" title="一つ前へ（← キー）">◀ 前へ</button>
+    <button id="next" class="primary" title="一つ先へ（→ キー）">次へ ▶</button>
+    <span id="position"></span>
+    <button id="play" title="自動で一歩ずつ進める（スペースキー）">▶ 自動で進める</button>
+    <select id="speed" title="自動で進める速さ">
+      <option value="2000">ゆっくり（2 秒ごと）</option>
+      <option value="1000" selected>ふつう（1 秒ごと）</option>
+      <option value="400">はやい（0.4 秒ごと）</option>
+    </select>
+    <label title="まだ見ていない手順を薄く表示する"><input type="checkbox" id="fade" checked> 先を薄くする</label>
+    <label title="MCP の接続の手続き（initialize、notifications/initialized、SSE を開く GET）も表示する"><input type="checkbox" id="handshake" checked> MCP の初期化も出す</label>
+    <span class="keys"><kbd>←</kbd><kbd>→</kbd> 一歩ずつ　<kbd>PgUp</kbd><kbd>PgDn</kbd> 区切りごと</span>
+  </div>
+</header>
+<main>
+  <nav id="chapters">
+    <h2>区切り</h2>
+    <ol id="chapter-list"></ol>
+    <div class="legend">
+      <div><i></i>リクエスト</div>
+      <div><i class="response"></i>応答</div>
+      <div><i class="error"></i>エラーの応答（400 以上）</div>
+      <div><i class="call"></i>関数の呼び出し（同じプロセスの中）</div>
+      <div><b></b>メモ（その列のロールがしたこと）</div>
+      <div><s></s>リクエストを処理している間</div>
+    </div>
+  </nav>
+  <section id="stage">
+    <div id="lanes"></div>
+    <div id="diagram"></div>
+  </section>
+  <aside id="details"></aside>
+</main>
+<script type="application/json" id="trace-data">__TRACE_DATA__</script>
+<script>
+(() => {
+  'use strict';
+  const data = JSON.parse(document.getElementById('trace-data').textContent);
+  const $ = (id) => document.getElementById(id);
+  const PALETTE = ['#6e7781', '#8250df', '#0969da', '#1b7c83', '#bf8700', '#1a7f37', '#bc4c00', '#cf222e', '#a475f9', '#2f6f9f'];
+  const STATUS_TEXT = {
+    200: 'OK', 201: 'Created', 202: 'Accepted', 204: 'No Content', 400: 'Bad Request', 401: 'Unauthorized',
+    403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed', 500: 'Internal Server Error',
+  };
+  const KIND_NAME = {
+    request: 'リクエスト', response: '応答', note: 'メモ', call: '関数の呼び出し', return: '戻り値', chapter: '区切り', verdict: '結果',
+  };
+  /** 詳細で畳んで、「ほかのヘッダー」に入れるヘッダー（ほかに access-control- で始まるもの） */
+  const QUIET_HEADERS = new Set([
+    'accept-encoding', 'accept-language', 'connection', 'content-length', 'host', 'sec-fetch-mode', 'user-agent', 'date',
+    'keep-alive', 'transfer-encoding', 'vary',
+  ]);
+
+  // ---------- 小さな道具 ----------
+  function el(tag, props, ...children) {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(props || {})) {
+      if (value === undefined || value === null || value === false) continue;
+      if (key === 'class') node.className = value;
+      else if (key === 'style') Object.assign(node.style, value);
+      else if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
+      else node.setAttribute(key, value === true ? '' : String(value));
+    }
+    for (const child of children.flat(Infinity)) {
+      if (child === undefined || child === null || child === false) continue;
+      node.append(child instanceof Node ? child : String(child));
+    }
+    return node;
+  }
+  const short = (text) => String(text).replace(/\b([0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/g, '$1…');
+  const nameOf = (party) => party.name || laneById.get(party.lane)?.name || party.lane;
+  /** 日本語の文の中に置く語。英数字で始まる（終わる）なら、前（後ろ）に空白を入れる（例: までに WIP が、までに認可サーバーが）。 */
+  const spaced = (word) => `${/^[A-Za-z0-9]/.test(word) ? ' ' : ''}${word}${/[A-Za-z0-9)\]]$/.test(word) ? ' ' : ''}`;
+  const headerOf = (headers, name) => (headers || []).find(([key]) => key.toLowerCase() === name)?.[1];
+  function tryJson(text) {
+    if (typeof text !== 'string' || text === '') return undefined;
+    try { return JSON.parse(text); } catch { return undefined; }
+  }
+  function base64url(text) {
+    const padded = text.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((text.length + 3) % 4);
+    return new TextDecoder().decode(Uint8Array.from(atob(padded), (c) => c.charCodeAt(0)));
+  }
+  function decodeJwt(text) {
+    if (typeof text !== 'string' || !/^[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*$/.test(text)) return undefined;
+    try {
+      const [header, claims] = text.split('.').slice(0, 2).map((part) => JSON.parse(base64url(part)));
+      return header && typeof header === 'object' && 'alg' in header ? { header, claims } : undefined;
+    } catch { return undefined; }
+  }
+  const abbreviate = (jwt) => `${jwt.slice(0, 18)}…${jwt.slice(-8)}（JWT、${jwt.length} 文字）`;
+  const pad = (n, width = 2) => String(n).padStart(width, '0');
+  function clock(date) {
+    return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+  }
+  function relative(seconds) {
+    const rounded = Math.round(seconds);
+    if (rounded === 0) return 'この時点';
+    return rounded > 0 ? `この時点の ${rounded} 秒後` : `この時点の ${-rounded} 秒前`;
+  }
+  function elapsed(e) {
+    if (e.kind === 'note' && e.startup && e.t < data.since) return '起動時';
+    return `+${((e.t - data.since) / 1000).toFixed(3)} 秒`;
+  }
+  function labelOf(e) {
+    switch (e.kind) {
+      case 'note': return e.text;
+      case 'chapter': return e.title;
+      case 'verdict': return `${e.ok ? '✔ 期待どおり' : '✘ 期待と違う'}: ${e.detail}`;
+      default: return e.label;
+    }
+  }
+  function partiesOf(e) {
+    if (e.kind === 'note') return [e.by];
+    if (e.kind === 'request' || e.kind === 'response' || e.kind === 'call' || e.kind === 'return') return [e.from, e.to];
+    return [];
+  }
+  const isError = (e) => (e.kind === 'response' && e.status >= 400) || (e.kind === 'return' && e.error !== undefined);
+
+  // ---------- 記録を読む ----------
+  const events = data.events.filter((e) => e.kind !== 'process');
+  const byId = new Map(events.map((e) => [e.id, e]));
+  const responseOf = new Map();
+  const returnOf = new Map();
+  const childrenOf = new Map();
+  for (const e of events) {
+    if (e.kind === 'response') responseOf.set(e.request, e);
+    if (e.kind === 'return') returnOf.set(e.call, e);
+    const parent = e.kind === 'note' ? e.exchange : e.kind === 'request' || e.kind === 'call' ? e.parent : undefined;
+    if (parent !== undefined) {
+      if (!childrenOf.has(parent)) childrenOf.set(parent, []);
+      childrenOf.get(parent).push(e);
+    }
+  }
+
+  // 列は設定の順に並べ、記録に出てこない列は出さない。設定にない列は右に足す。
+  const usedLanes = new Map();
+  for (const e of events) for (const party of partiesOf(e)) if (!usedLanes.has(party.lane)) usedLanes.set(party.lane, party.name);
+  const lanes = data.lanes.filter((lane) => usedLanes.has(lane.id)).map((lane) => ({ ...lane }));
+  for (const [id, name] of usedLanes) if (!lanes.some((lane) => lane.id === id)) lanes.push({ id, name: name || id });
+  lanes.forEach((lane, index) => { lane.index = index; lane.color = PALETTE[index % PALETTE.length]; });
+  const laneById = new Map(lanes.map((lane) => [lane.id, lane]));
+  const laneX = (id) => (((laneById.get(id)?.index ?? 0) + 0.5) / Math.max(lanes.length, 1)) * 100;
+
+  // MCP の接続の手続き（initialize、notifications/initialized、SSE を開く GET）
+  const handshake = new Set(events.filter((e) => e.kind === 'request' && (
+    e.rpc === 'initialize' || e.rpc === 'notifications/initialized' ||
+    (e.method !== 'POST' && (headerOf(e.headers, 'accept') || '').includes('text/event-stream'))
+  )).map((e) => e.id));
+  function hiddenByFilter(e) {
+    if ($('handshake').checked) return false;
+    if (e.kind === 'request') return handshake.has(e.id);
+    if (e.kind === 'response') return handshake.has(e.request);
+    if (e.kind === 'note') return e.exchange !== undefined && handshake.has(e.exchange);
+    return false;
+  }
+
+  // ---------- 状態 ----------
+  let steps = [];
+  let rows = [];
+  let chapters = [];
+  let current = 0;
+  let timer;
+
+  function buildChapters() {
+    const list = [];
+    let chapter;
+    steps.forEach((e, index) => {
+      if (e.kind === 'chapter') {
+        chapter = { title: e.title, lines: e.lines || [], start: index };
+        list.push(chapter);
+      } else if (chapter === undefined) {
+        chapter = { title: '起動', lines: ['各ロールが起動したときの設定'], start: index };
+        list.push(chapter);
+      }
+      if (e.kind === 'verdict') chapter.verdict = e;
+    });
+    list.forEach((c, k) => { c.end = k + 1 < list.length ? list[k + 1].start - 1 : steps.length - 1; });
+    return list;
+  }
+  const chapterIndexOf = (step) => {
+    let found = 0;
+    chapters.forEach((c, k) => { if (c.start <= step) found = k; });
+    return found;
+  };
+
+  // ---------- 図を描く ----------
+  function renderLanes() {
+    const width = 100 / Math.max(lanes.length, 1);
+    $('lanes').replaceChildren(...lanes.map((lane) => el('div', {
+      class: 'lane-head', title: [lane.name, lane.detail].filter(Boolean).join('\n'),
+      style: { left: `${laneX(lane.id)}%`, width: `${width - 0.6}%` },
+    }, el('span', { class: 'swatch', style: { background: lane.color } }), lane.name, lane.detail ? el('small', null, lane.detail.replace(/[:/]/g, '$&\u200b')) : null)));
+    fitLanes();
+  }
+
+  /** 列の名前の欄の高さを、いちばん高い列（折り返した列）に合わせる。 */
+  function fitLanes() {
+    const tallest = Math.max(0, ...[...$('lanes').children].map((head) => head.offsetHeight));
+    $('stage').style.setProperty('--lanes-height', `${Math.max(54, tallest + 14)}px`);
+  }
+  addEventListener('resize', fitLanes);
+
+  function arrowRow(e) {
+    const x1 = laneX(e.from.lane);
+    const x2 = laneX(e.to.lane);
+    const left = Math.min(x1, x2);
+    const width = Math.abs(x2 - x1);
+    const direction = x1 === x2 ? 'self' : x2 > x1 ? 'right' : 'left';
+    const row = el('div', { class: `row arrow ${e.kind} ${direction}${isError(e) ? ' error' : ''}` });
+    row.append(el('div', { class: 'line', style: { left: `${left}%`, width: `${width}%` } }));
+    // 矢印が短いときも読めるよう、ラベルは矢印より広く取る（図の端からははみ出さない）。
+    const span = Math.min(98, Math.max(width, 36));
+    const start = Math.max(1, Math.min(99 - span, left + width / 2 - span / 2));
+    const who = e.kind === 'request' || e.kind === 'call' ? nameOf(e.from) : '';
+    row.append(el('div', { class: 'label', style: { left: `${start}%`, width: `${span}%` } },
+      el('span', null, short(e.label), who && who !== laneById.get(e.from.lane)?.name ? el('span', { class: 'who' }, `　${short(who)}`) : null)));
+    row.title = `${nameOf(e.from)} → ${nameOf(e.to)}\n${e.label}${e.description ? `\n${e.description}` : ''}`;
+    return row;
+  }
+
+  function noteRow(e) {
+    const lane = laneById.get(e.by.lane);
+    const x = laneX(e.by.lane);
+    const flip = x > 55;
+    const row = el('div', { class: `row note${e.exchange ? ' inner' : ''}${e.startup ? ' startup' : ''}${flip ? ' flip' : ''}`, title: `${nameOf(e.by)}\n${e.text}` });
+    row.append(el('div', { class: 'dot', style: { left: `${x}%`, background: lane.color } }));
+    const box = el('div', { class: 'box', style: flip
+      ? { right: `calc(${100 - x}% + 9px)`, maxWidth: `calc(${x}% - 14px)`, borderRightColor: lane.color }
+      : { left: `calc(${x}% + 9px)`, maxWidth: `calc(${100 - x}% - 14px)`, borderLeftColor: lane.color } }, short(e.text));
+    row.append(box);
+    return row;
+  }
+
+  function renderRow(e, index) {
+    let row;
+    if (e.kind === 'note') row = noteRow(e);
+    else if (e.kind === 'chapter') {
+      row = el('div', { class: 'row chapter' }, el('span', { class: 'title' }, e.title), el('span', { class: 'lines' }, (e.lines || []).join('　')));
+    } else if (e.kind === 'verdict') {
+      row = el('div', { class: `row verdict ${e.ok ? 'ok' : 'ng'}` }, el('span', { class: 'pill' }, `${e.ok ? '✔ 期待どおり' : '✘ 期待と違う'}　${short(e.detail)}`));
+      row.title = e.detail;
+    } else row = arrowRow(e);
+    row.addEventListener('click', () => go(index));
+    return row;
+  }
+
+  function renderDiagram() {
+    const diagram = $('diagram');
+    if (steps.length === 0) {
+      diagram.replaceChildren(el('div', { class: 'empty' }, '記録がありません。'));
+      rows = [];
+      return;
+    }
+    const layer = el('div', { class: 'layer' }, lanes.map((lane) => el('div', { class: 'lifeline', style: { left: `${laneX(lane.id)}%` } })));
+    rows = steps.map(renderRow);
+    diagram.replaceChildren(layer, ...rows);
+    // リクエスト（関数の呼び出し）を受けてから応答する（戻る）までを、受けた側の列に帯で描く。
+    const indexOf = new Map(steps.map((e, index) => [e.id, index]));
+    steps.forEach((e, index) => {
+      const end = e.kind === 'request' ? responseOf.get(e.id) : e.kind === 'call' ? returnOf.get(e.id) : undefined;
+      if (end === undefined || !indexOf.has(end.id)) return;
+      const top = rows[index].offsetTop + 25;
+      const bottom = rows[indexOf.get(end.id)].offsetTop + 25;
+      if (bottom - top < 1) return;
+      layer.append(el('div', { class: 'activation', style: { left: `${laneX(e.to.lane)}%`, top: `${top}px`, height: `${bottom - top}px` } }));
+    });
+  }
+
+  function renderChapters() {
+    $('chapter-list').replaceChildren(...chapters.map((chapter) => el('li', null, el('button', {
+      onclick: (event) => { event.currentTarget.blur(); go(chapter.start, 'start'); },
+    },
+    el('span', { class: `mark${chapter.verdict ? (chapter.verdict.ok ? ' ok' : ' ng') : ''}` }, chapter.verdict ? (chapter.verdict.ok ? '✔' : '✘') : '•'),
+    el('span', { class: 'chapter-name' }, chapter.title),
+    chapter.lines.map((line) => el('small', null, line))))));
+  }
+
+  // ---------- 詳細 ----------
+  function section(title, ...content) {
+    return el('section', { class: 'block' }, el('h4', null, title), content);
+  }
+  function linkTo(target, text) {
+    return el('button', { class: 'link', onclick: (event) => { event.currentTarget.blur(); goToEvent(target.id); } },
+      el('span', { class: 'kind' }, KIND_NAME[target.kind]), short(text ?? labelOf(target)));
+  }
+  function timeline(list) {
+    return el('ul', { class: 'timeline' }, list.map((e) => el('li', null, linkTo(e, e.kind === 'note' ? e.text : `${e.label}（${nameOf(e.to)}${/[A-Za-z0-9)\]]$/.test(nameOf(e.to)) ? ' ' : ''}へ）`))));
+  }
+  function whereText(where) {
+    if (!where) return undefined;
+    return `${where.file}:${where.line}${where.fn ? `（${where.fn}）` : ''}`;
+  }
+  function meta(e, extra) {
+    const at = new Date(e.at);
+    const items = [
+      ['時刻', `${elapsed(e)}（${clock(at)}.${pad(at.getMilliseconds(), 3)}）`],
+      ['記録したプロセス', e.process],
+      ...(extra || []),
+    ].filter(([, value]) => value !== undefined);
+    return el('dl', { class: 'meta' }, items.map(([key, value]) => [el('dt', null, key), el('dd', null, value)]));
+  }
+  function headline(e, title) {
+    const tag = e.kind === 'verdict' ? (e.ok ? 'ok' : 'ng') : isError(e) ? 'error' : e.kind;
+    return el('div', { class: 'headline' }, el('span', { class: `tag ${tag}` }, KIND_NAME[e.kind]), el('h3', null, title));
+  }
+
+  /** JWT のヘッダーとクレームの表。時刻のクレームには、この手順の時点からの秒数を添える。 */
+  function claimsTable(object, when) {
+    return el('table', { class: 'kv' }, Object.entries(object).map(([key, value]) => {
+      const text = typeof value === 'string' ? value : JSON.stringify(value);
+      const isTime = ['iat', 'exp', 'nbf', 'auth_time'].includes(key) && typeof value === 'number';
+      return el('tr', null, el('th', null, key), el('td', null, text,
+        isTime ? el('span', { class: 'hint' }, `${clock(new Date(value * 1000))}（${relative(value - when)}）`) : null));
+    }));
+  }
+  function jwtView(jwt, name, e) {
+    const decoded = decodeJwt(jwt);
+    if (decoded === undefined) return null;
+    const when = Date.parse(e.at) / 1000;
+    return el('div', { class: 'jwt' },
+      el('h5', null, `${name} の中身（JWT を読んだもの。署名はここでは確かめていない）`),
+      el('div', { class: 'part' }, 'ヘッダー'), claimsTable(decoded.header, when),
+      el('div', { class: 'part' }, 'クレーム'), claimsTable(decoded.claims, when),
+      el('details', null, el('summary', null, 'JWT の文字列'), el('pre', null, jwt)));
+  }
+  /** ヘッダーや本文の値。JWT なら、略して中身を添える。 */
+  function valueView(value, e, name) {
+    const bearer = /^(Bearer|DPoP) (.+)$/i.exec(value);
+    if (bearer && decodeJwt(bearer[2])) return [`${bearer[1]} ${abbreviate(bearer[2])}`, jwtView(bearer[2], name, e)];
+    if (decodeJwt(value)) return [abbreviate(value), jwtView(value, name, e)];
+    return value;
+  }
+  function jsonView(value, e) {
+    const jwts = [];
+    const pretty = JSON.stringify(value, (key, item) => {
+      if (typeof item === 'string' && decodeJwt(item)) {
+        jwts.push([key || '値', item]);
+        return abbreviate(item);
+      }
+      return item;
+    }, 2);
+    const nodes = [el('pre', null, pretty), jwts.map(([key, jwt]) => jwtView(jwt, key, e))];
+    // MCP のツールの結果は、content の text に JSON の文字列で入っている。読んで添える。
+    for (const message of [value].flat()) {
+      for (const item of message?.result?.content || []) {
+        const inner = item?.type === 'text' ? tryJson(item.text) : undefined;
+        if (inner !== undefined) nodes.push(el('h5', null, 'ツールの結果（content の text を JSON として読んだもの）'), el('pre', null, JSON.stringify(inner, null, 2)));
+      }
+    }
+    return nodes;
+  }
+  function bodyView(body, contentType, e) {
+    if ((contentType || '').includes('application/x-www-form-urlencoded')) {
+      return [el('h5', null, '本文（フォーム）'), el('table', { class: 'kv' },
+        [...new URLSearchParams(body)].map(([key, value]) => el('tr', null, el('th', null, key), el('td', null, valueView(value, e, key)))))];
+    }
+    const json = tryJson(body);
+    if (json !== undefined) return [el('h5', null, '本文（JSON）'), jsonView(json, e)];
+    return [el('h5', null, '本文'), el('pre', null, body)];
+  }
+  function headersView(headers, e) {
+    const isQuiet = ([key]) => QUIET_HEADERS.has(key) || key.startsWith('access-control-');
+    const main = headers.filter((header) => !isQuiet(header));
+    const quiet = headers.filter(isQuiet);
+    const table = (list) => el('table', { class: 'kv' }, list.map(([key, value]) => el('tr', null, el('th', null, key), el('td', null, valueView(value, e, key)))));
+    return [
+      el('h5', null, 'ヘッダー'),
+      main.length > 0 ? table(main) : el('p', { class: 'description' }, 'なし'),
+      quiet.length > 0 ? el('details', null, el('summary', null, `ほかのヘッダー（${quiet.length} 個）`), table(quiet)) : null,
+    ];
+  }
+  function valueBlock(value, e, name) {
+    if (typeof value === 'string' && decodeJwt(value)) return [el('pre', null, abbreviate(value)), jwtView(value, name, e)];
+    if (typeof value === 'string') return el('pre', null, value);
+    return jsonView(value, e);
+  }
+
+  function details(e) {
+    const out = [];
+    if (e.kind === 'request') {
+      const response = responseOf.get(e.id);
+      out.push(headline(e, `${nameOf(e.from)} → ${nameOf(e.to)}`));
+      out.push(meta(e, [['送った側のコード', whereText(e.where)]]));
+      if (e.parent && byId.has(e.parent)) out.push(section('送った側が処理していたリクエスト', linkTo(byId.get(e.parent))));
+      out.push(section('リクエスト', el('pre', { class: 'startline' }, `${e.method} ${e.url}`), headersView(e.headers, e),
+        e.body ? bodyView(e.body, headerOf(e.headers, 'content-type'), e) : null));
+      const children = childrenOf.get(e.id);
+      if (children) out.push(section(`応答するまでに${spaced(nameOf(e.to))}がしたこと`, timeline(children)));
+      if (response) out.push(section('応答', linkTo(response)));
+    } else if (e.kind === 'response') {
+      const request = byId.get(e.request);
+      out.push(headline(e, `${nameOf(e.from)} → ${nameOf(e.to)}`));
+      out.push(meta(e));
+      if (request) out.push(section('どのリクエストへの応答か', linkTo(request)));
+      out.push(section('応答', el('pre', { class: 'startline' }, `HTTP ${e.status} ${STATUS_TEXT[e.status] || ''}`),
+        e.description ? el('p', { class: 'description' }, e.description) : null,
+        headersView(e.headers, e), e.body ? bodyView(e.body, headerOf(e.headers, 'content-type'), e) : null));
+      const children = request && childrenOf.get(request.id);
+      if (children) out.push(section(`応答するまでに${spaced(nameOf(e.from))}がしたこと`, timeline(children)));
+    } else if (e.kind === 'note') {
+      out.push(headline(e, nameOf(e.by)));
+      out.push(el('p', { class: 'note-text' }, e.text));
+      out.push(meta(e, [['コードの場所', whereText(e.where)]]));
+      const parent = e.exchange && byId.get(e.exchange);
+      if (parent) out.push(section(parent.kind === 'request' ? '処理していたリクエスト' : '呼ばれていた関数', linkTo(parent)));
+      if (e.detail !== undefined) out.push(section('詳しく', valueBlock(e.detail, e, '値')));
+    } else if (e.kind === 'call') {
+      out.push(headline(e, `${nameOf(e.from)} → ${nameOf(e.to)}`));
+      out.push(el('p', { class: 'note-text' }, e.label));
+      out.push(meta(e, [['呼んだ側のコード', whereText(e.where)]]));
+      if (e.args !== undefined) out.push(section('引数', valueBlock(e.args, e, '引数')));
+      const children = childrenOf.get(e.id);
+      if (children) out.push(section(`戻るまでに${spaced(nameOf(e.to))}がしたこと`, timeline(children)));
+      const back = returnOf.get(e.id);
+      if (back) out.push(section('戻り値', linkTo(back)));
+    } else if (e.kind === 'return') {
+      const call = byId.get(e.call);
+      out.push(headline(e, `${nameOf(e.from)} → ${nameOf(e.to)}`));
+      out.push(el('p', { class: 'note-text' }, e.label));
+      out.push(meta(e));
+      if (call) out.push(section('どの呼び出しから戻ったか', linkTo(call)));
+      if (e.value !== undefined) out.push(section('戻り値', valueBlock(e.value, e, '戻り値')));
+    } else if (e.kind === 'chapter') {
+      out.push(headline(e, e.title));
+      if (e.lines?.length) out.push(el('p', { class: 'note-text' }, e.lines.join('\n')));
+      const chapter = chapters[chapterIndexOf(current)];
+      const inside = steps.slice(chapter.start, chapter.end + 1).filter((step) => step.kind === 'request' || step.kind === 'call' || step.kind === 'verdict');
+      if (inside.length > 0) {
+        out.push(section('この区切りの流れ', el('ul', { class: 'timeline' }, inside.map((step) => {
+          if (step.kind === 'verdict') return el('li', null, linkTo(step));
+          const end = step.kind === 'request' ? responseOf.get(step.id) : returnOf.get(step.id);
+          return el('li', null, linkTo(step, `${nameOf(step.from)} → ${nameOf(step.to)}: ${step.label}${end ? `　→ ${end.label}` : ''}`));
+        }))));
+      }
+    } else if (e.kind === 'verdict') {
+      out.push(headline(e, e.ok ? '期待どおり' : '期待と違う'));
+      out.push(el('div', { class: `verdict-detail ${e.ok ? 'ok' : 'ng'}` }, e.detail));
+      out.push(meta(e));
+    }
+    return out;
+  }
+
+  function renderDetails(e) {
+    const chapter = chapters[chapterIndexOf(current)];
+    const pane = $('details');
+    pane.replaceChildren(el('div', { class: 'crumb' }, `${chapter ? chapter.title : ''}　｜　手順 ${current + 1} / ${steps.length}`), ...details(e));
+    pane.scrollTop = 0;
+  }
+
+  // ---------- 動かす ----------
+  function relatedIds(e) {
+    const ids = new Set();
+    const addExchange = (id) => {
+      ids.add(id);
+      const end = responseOf.get(id) || returnOf.get(id);
+      if (end) ids.add(end.id);
+      for (const child of childrenOf.get(id) || []) {
+        ids.add(child.id);
+        const childEnd = responseOf.get(child.id) || returnOf.get(child.id);
+        if (childEnd) ids.add(childEnd.id);
+      }
+    };
+    if (e.kind === 'request' || e.kind === 'call') addExchange(e.id);
+    else if (e.kind === 'response') addExchange(e.request);
+    else if (e.kind === 'return') addExchange(e.call);
+    else if (e.kind === 'note' && e.exchange) addExchange(e.exchange);
+    return ids;
+  }
+
+  function go(index, block = 'nearest') {
+    if (steps.length === 0) return;
+    current = Math.max(0, Math.min(steps.length - 1, index));
+    const e = steps[current];
+    const related = relatedIds(e);
+    const fade = $('fade').checked;
+    rows.forEach((row, k) => {
+      row.classList.toggle('current', k === current);
+      row.classList.toggle('future', fade && k > current);
+      row.classList.toggle('related', k !== current && related.has(steps[k].id));
+    });
+    rows[current].scrollIntoView({ block });
+    renderDetails(e);
+    const chapterIndex = chapterIndexOf(current);
+    [...$('chapter-list').children].forEach((item, k) => item.classList.toggle('current', k === chapterIndex));
+    $('chapter-list').children[chapterIndex]?.scrollIntoView({ block: 'nearest' });
+    $('position').textContent = `${current + 1} / ${steps.length}`;
+    try { history.replaceState(null, '', `#${encodeURIComponent(e.id)}`); } catch { /* file: で使えないブラウザもある */ }
+  }
+
+  function goToEvent(id) {
+    let index = -1;
+    for (const e of events) {
+      if (!hiddenByFilter(e)) index += 1;
+      if (e.id === id) break;
+    }
+    go(Math.max(index, 0), 'center');
+  }
+
+  function rebuild() {
+    const keep = steps[current]?.id;
+    steps = events.filter((e) => !hiddenByFilter(e));
+    chapters = buildChapters();
+    renderLanes();
+    renderDiagram();
+    renderChapters();
+    if (keep !== undefined) goToEvent(keep);
+  }
+
+  function stop() {
+    clearInterval(timer);
+    timer = undefined;
+    $('play').textContent = '▶ 自動で進める';
+  }
+  function togglePlay() {
+    if (timer !== undefined) return stop();
+    if (current >= steps.length - 1) go(0);
+    timer = setInterval(() => (current >= steps.length - 1 ? stop() : go(current + 1)), Number($('speed').value));
+    $('play').textContent = '⏸ 止める';
+  }
+  function nextChapter(direction) {
+    const k = chapterIndexOf(current);
+    if (direction > 0) return go(chapters[Math.min(k + 1, chapters.length - 1)].start, 'start');
+    go(current > chapters[k].start ? chapters[k].start : chapters[Math.max(k - 1, 0)].start, 'start');
+  }
+
+  $('title').textContent = data.title;
+  document.title = `${data.title}（動きの記録）`;
+  $('description').textContent = `${data.description ? `${data.description}　` : ''}記録: ${new Date(data.generatedAt).toLocaleString()}`;
+  $('prev').addEventListener('click', (event) => { event.currentTarget.blur(); go(current - 1); });
+  $('next').addEventListener('click', (event) => { event.currentTarget.blur(); go(current + 1); });
+  $('play').addEventListener('click', (event) => { event.currentTarget.blur(); togglePlay(); });
+  $('speed').addEventListener('change', (event) => { event.currentTarget.blur(); if (timer !== undefined) { stop(); togglePlay(); } });
+  $('fade').addEventListener('change', (event) => { event.currentTarget.blur(); go(current); });
+  $('handshake').addEventListener('change', (event) => { event.currentTarget.blur(); rebuild(); });
+  document.addEventListener('keydown', (event) => {
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.target instanceof HTMLSelectElement) return;
+    const actions = {
+      ArrowRight: () => go(current + 1), ArrowDown: () => go(current + 1), j: () => go(current + 1),
+      ArrowLeft: () => go(current - 1), ArrowUp: () => go(current - 1), k: () => go(current - 1),
+      PageDown: () => nextChapter(1), n: () => nextChapter(1), PageUp: () => nextChapter(-1), p: () => nextChapter(-1),
+      Home: () => go(0), End: () => go(steps.length - 1), ' ': () => togglePlay(),
+    };
+    const action = actions[event.key];
+    if (action === undefined) return;
+    event.preventDefault();
+    if (event.key !== ' ' && timer !== undefined) stop();
+    action();
+  });
+
+  steps = events.filter((e) => !hiddenByFilter(e));
+  chapters = buildChapters();
+  renderLanes();
+  renderDiagram();
+  renderChapters();
+  const initial = decodeURIComponent(location.hash.slice(1));
+  if (initial && byId.has(initial)) goToEvent(initial);
+  else go(0, 'start');
+})();
+</script>
+</body>
+</html>

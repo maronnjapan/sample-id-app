@@ -4,6 +4,7 @@
  * Agent を作っても、認可サーバーにもリソースサーバーにも何も送らない。
  */
 import { randomUUID } from 'node:crypto';
+import { tracer } from './trace.js';
 import type { WagRequest, WorkloadIdentityProvider } from './wip.js';
 
 /** ランチャーが作った Agent。ランタイムに渡すのは、これだけである。 */
@@ -17,6 +18,7 @@ export interface LaunchedAgent {
 export function createLauncher(wip: WorkloadIdentityProvider) {
   /** これまでに割り当てた sub。Agent を消しても、同じ値は二度と割り当てない（§4 の MUST NOT）。 */
   const assigned = new Set<string>();
+  const launcher = tracer.as({ lane: 'launcher', name: 'ランチャー' });
 
   return {
     /** 流れの 4：Agent を作り、sub を割り当てる。 */
@@ -26,6 +28,7 @@ export function createLauncher(wip: WorkloadIdentityProvider) {
       assigned.add(sub);
       // nickname は表示のためだけの値で、64 文字までにする（§5.1 の SHOULD）。
       const identity = { sub, nickname: spec.nickname.slice(0, 64) };
+      launcher.note(`Agent を作った: sub ${sub}、nickname ${identity.nickname}`);
       return {
         ...identity,
         // 発行関数を、この Agent の値に束縛して渡す。署名鍵は WIP の中にあり、Agent は持たない。

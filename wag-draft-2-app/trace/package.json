@@ -1,0 +1,22 @@
+{
+  "name": "@wag-sample/trace",
+  "private": true,
+  "type": "module",
+  "description": "動きの記録。各プロセスが受けたリクエストと応答、処理の途中のメモを記録し、ブラウザで一歩ずつ見られるシーケンス図にまとめる",
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "hono": "^4.13.13"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^7.0.2"
+  }
+}

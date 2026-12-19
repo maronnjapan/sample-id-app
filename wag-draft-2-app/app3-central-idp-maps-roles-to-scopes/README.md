@@ -67,6 +67,8 @@ npm run app3
 ```
 
 すべて期待どおりなら `12/12 件が期待どおり` と表示し、終了コード 0 で終わります。
+その間、どのロールが何をしたかを端末に表示し、終わる前に `traces/app3.html` にまとめます。
+ブラウザで開くと、リクエストと各ロールの処理を、シーケンス図で一歩ずつ見られます（[動きを見る](../../README.md#動きを見る)）。
 
 サーバーを起動したままにして、`agent-platform` だけを動かすこともできます。
 
@@ -109,6 +111,8 @@ Globex が `databases-team` を出しても、Globex の変換表にはないの
 {"at":"2026-12-13T08:09:41.312Z","verified":true,"iss":"https://localhost:4301","sub":"agent/df0b806c-6a31-4ce5-8bdd-87cbbd55bf42","roles":["databases-team"],"resource":"https://localhost:4303/mcp","requestedScope":"tickets:read comments:write tickets:write","registration":"acme-platform","basis":{"source":"role-table","usedRoles":["databases-team"],"ignoredRoles":[]},"result":"granted","scope":"tickets:read comments:write"}
 ```
 
+判定は、記録するたびに、端末と `traces/app3.html` にも出ます（[確かめること](#確かめること)の例）。
+
 ## MCP サーバーのツールと scope
 
 scope が足りないツールを呼ぶと、MCP サーバーは 403 と `WWW-Authenticate: Bearer error="insufficient_scope", scope="…"` を返します（RFC 6750 §3.1）。
@@ -143,32 +147,82 @@ JSON-RPC の batch（配列）で送られても、中のツールの呼び出�
 
 「（追加）」の 2 件は、求められた「確かめること」にはありませんが、レビューで見つけて直した問題が戻らないように足しました。
 
+確かめることは、1 件ずつ区切りの見出し、作り方、期待を表示してから実行し、最後に期待どおりだったかを表示します。
+「変換表で許可した scope だけが入る」では、中央 IdP が、WAG の `roles` を登録 `acme-platform` の変換表で scope に変換し、判定を記録してから、アクセストークンを発行するところが見えます。
+
 ```text
-== 確かめること ==
-✔ 変換表で許可した scope だけがアクセストークンに入る
-    → WAG で X の scopes_supported（tickets:read comments:write tickets:write）を主張し、アクセストークンの scope は「tickets:read comments:write」。close_ticket（tickets:write）は 403 insufficient_scope
-✔ (iss, sub) の個別設定が、変換表より先に効く
-    → 個別設定 {"https://localhost:4303/mcp":["tickets:read","tickets:write"]} を入れた Agent は、X で 200（scope「tickets:read tickets:write」）、Y で 400 invalid_target（An administrator of the authorization server must act: the agent holds no permission for the requested resource）
-✔ 未登録の issuer: invalid_grant
-    → 400 invalid_grant（An administrator of the authorization server must act: no Workload Identity Provider registration matches the assertion）
-✔ 期限切れ: invalid_grant
-    → 400 invalid_grant（The platform must act: the assertion has expired）
-✔ jti の再利用: invalid_grant
-    → 1 回目（X）は 200（scope「tickets:read comments:write」）、同じ WAG の 2 回目（Y）は 400 invalid_grant（The platform must act: the assertion jti has already been used）
-✔ 許可のない resource: invalid_target
-    → X は 200（scope「tickets:read」）、Y は 400 invalid_target（An administrator of the authorization server must act: the agent holds no permission for the requested resource）
-✔ 表にないロール値: 許可にならない（invalid_target）
-    → 400 invalid_target（An administrator of the authorization server must act: the agent holds no permission for the requested resource）
-✔ 別の issuer が出した同名ロール: 許可にならない（invalid_target）
-    → Globex の databases-team は X で 400 invalid_target（An administrator of the authorization server must act: the agent holds no permission for the requested resource）。Globex の auditors は Y で 200（scope「logs:read」）
-✔ X 向けのアクセストークンを Y で使う: Y が 401（invalid_token）
-    → 401（WWW-Authenticate: Bearer error="invalid_token", error_description="the access token is invalid", resource_metadata="https://localhost:4304/.well-known/oauth-protected-resource/mcp"）
-✔ （追加）WAG が主張していない scope を、トークンリクエストで求める: invalid_scope
-    → 400 invalid_scope（The platform must act: the assertion does not assert the requested scope: comments:write）
-✔ （追加）JSON-RPC の batch で送っても、ツールの scope の確認を素通りしない: 403
-    → scope「tickets:read」のトークンで batch を送ると 403（WWW-Authenticate: Bearer error="insufficient_scope", scope="tickets:write", error_description="the tool close_ticket needs tickets:write", resource_metadata="https://localhost:4303/.well-known/oauth-protected-resource/mcp"）
+[agent-platform] Agent「Scope check」: WAG を jwt-bearer グラントでトークンエンドポイントに出す（resource は https://localhost:4303/mcp）
+[idp] POST /token（Agent「Scope check」から）
+[idp]   WAG を受け取った（署名はまだ確かめていない）: typ oauth-wag+jwt、iss https://localhost:4301、sub agent/38515759...、aud https://localhost:4302、roles databases-team、scope tickets:read comments:write tickets:write、jti d931f57e...、44 秒後に切れる
+[idp]   WAG は登録 acme-platform に一致し、その登録の鍵で署名を確かめた。typ、aud、期限などのクレームも合っている
+[idp]   jti d931f57e... を使用済みとして覚えた
+[idp]   登録 acme-platform の変換表で roles を変換する。表にあるロール: databases-team、表にない（無視する）ロール: なし。https://localhost:4303/mcp で許可する scope: tickets:read comments:write
+[idp]   求められた scope tickets:read comments:write tickets:write（WAG の scope）のうち、許可した tickets:read comments:write を発行する
+[idp]   判定を記録した: 発行（scope tickets:read comments:write）。根拠は変換表（使ったロール databases-team、無視したロール なし）
+[idp]   アクセストークンを発行した: sub acme-platform:agent/38515759...、aud https://localhost:4303/mcp、scope tickets:read comments:write、104 秒後に切れる
+[idp]   → 200 access_token
+[agent-platform] Agent「Scope check」: アクセストークンを受け取った: expires_in 105 秒、aud https://localhost:4303/mcp、scope tickets:read comments:write、refresh_token はない
+```
+
+同じ確かめることの終わりでは、MCP サーバー X が、scope の足りないツールの呼び出しを 403 で断ります。
+
+```text
+[agent-platform] Agent「Scope check」: ツール close_ticket を呼ぶ（引数 {"ticket":"DB-1"}）
+[mcp-x] POST /mcp（tools/call close_ticket）（Agent「Scope check」から）
+[mcp-x]   アクセストークンを確かめた（署名、iss、aud、期限、typ）: sub acme-platform:agent/38515759...、scope tickets:read comments:write
+[mcp-x]   ツール close_ticket には tickets:write が要るが、アクセストークンの scope は tickets:read comments:write。403 insufficient_scope を返す
+[mcp-x]   → 403 insufficient_scope（WWW-Authenticate: Bearer error="insufficient_scope", scope="tickets:write", error_description="the tool close_ticket needs tickets:write", resource_metadata="https://localhost:4303/.well-known/oauth-protected-resource/mcp"）
+[agent-platform] Agent「Scope check」: 403 を受けた（WWW-Authenticate: Bearer error="insufficient_scope", scope="tickets:write", error_description="the tool close_ticket needs tickets:write", resource_metadata="https://localhost:4303/.well-known/oauth-protected-resource/mcp"）。scope は認可サーバーの方針で決まるので、作り直しても増えない。再試行しない
+[agent-platform] Agent「Scope check」: ツール close_ticket を呼べなかった: Streamable HTTP error: Error POSTing to endpoint: {"error":"insufficient_scope"}
+[agent-platform] Agent「Scope check」: MCP サーバー https://localhost:4303/mcp との接続を閉じた
+[agent-platform] → ✔ 期待どおり: WAG で X の scopes_supported（tickets:read comments:write tickets:write）を主張し、アクセストークンの scope は「tickets:read comments:write」。close_ticket（tickets:write）は 403 insufficient_scope
+```
+
+見出しと結果の行だけを抜き出すと、次のとおりです。
+
+```text
+== 確かめること 1: 変換表で許可した scope だけが入る ==
+→ ✔ 期待どおり: WAG で X の scopes_supported（tickets:read comments:write tickets:write）を主張し、アクセストークンの scope は「tickets:read comments:write」。close_ticket（tickets:write）は 403 insufficient_scope
+== 確かめること 2: 個別設定が変換表より先に効く ==
+→ ✔ 期待どおり: 個別設定 {"https://localhost:4303/mcp":["tickets:read","tickets:write"]} を入れた Agent は、X で 200（scope「tickets:read tickets:write」）、Y で 400 invalid_target（An administrator of the authorization server must act: the agent holds no permission for the requested resource）
+== 確かめること 3: 未登録の issuer ==
+→ ✔ 期待どおり: 400 invalid_grant（An administrator of the authorization server must act: no Workload Identity Provider registration matches the assertion）
+== 確かめること 4: 期限切れ ==
+→ ✔ 期待どおり: 400 invalid_grant（The platform must act: the assertion has expired）
+== 確かめること 5: jti の再利用 ==
+→ ✔ 期待どおり: 1 回目（X）は 200（scope「tickets:read comments:write」）、同じ WAG の 2 回目（Y）は 400 invalid_grant（The platform must act: the assertion jti has already been used）
+== 確かめること 6: 許可のない resource ==
+→ ✔ 期待どおり: X は 200（scope「tickets:read」）、Y は 400 invalid_target（An administrator of the authorization server must act: the agent holds no permission for the requested resource）
+== 確かめること 7: 表にないロール値 ==
+→ ✔ 期待どおり: 400 invalid_target（An administrator of the authorization server must act: the agent holds no permission for the requested resource）
+== 確かめること 8: 別の issuer が出した同名ロール ==
+→ ✔ 期待どおり: Globex の databases-team は X で 400 invalid_target（An administrator of the authorization server must act: the agent holds no permission for the requested resource）。Globex の auditors は Y で 200（scope「logs:read」）
+== 確かめること 9: X 向けのトークンを Y で使う ==
+→ ✔ 期待どおり: 401（WWW-Authenticate: Bearer error="invalid_token", error_description="the access token is invalid", resource_metadata="https://localhost:4304/.well-known/oauth-protected-resource/mcp"）
+== 確かめること 10: （追加）WAG が主張していない scope を求める ==
+→ ✔ 期待どおり: 400 invalid_scope（The platform must act: the assertion does not assert the requested scope: comments:write）
+== 確かめること 11: （追加）batch で scope の確認を素通りしない ==
+→ ✔ 期待どおり: scope「tickets:read」のトークンで batch を送ると 403（WWW-Authenticate: Bearer error="insufficient_scope", scope="tickets:write", error_description="the tool close_ticket needs tickets:write", resource_metadata="https://localhost:4303/.well-known/oauth-protected-resource/mcp"）
+== 確かめること 12: 判定の記録が残る ==
+→ ✔ 期待どおり: 17 件（発行 9 件、拒否 8 件）。例: {"sub":"agent/51e0d28f...","resource":"https://localhost:4303/mcp","basis":{"source":"role-table","usedRoles":[],"ignoredRoles":["marketing"]},"result":"refused","error":"invalid_target"}、{"sub":"agent/4af8b587...","resource":"https://localhost:4303/mcp","basis":{"source":"agent-permissions"},"result":"granted","scope":"tickets:read tickets:write"}
+```
+
+最後に、結果をまとめて表示します。
+
+```text
+== 確かめることの結果 ==
+✔ 変換表で許可した scope だけが入る
+✔ 個別設定が変換表より先に効く
+✔ 未登録の issuer
+✔ 期限切れ
+✔ jti の再利用
+✔ 許可のない resource
+✔ 表にないロール値
+✔ 別の issuer が出した同名ロール
+✔ X 向けのトークンを Y で使う
+✔ （追加）WAG が主張していない scope を求める
+✔ （追加）batch で scope の確認を素通りしない
 ✔ 判定の記録が残る
-    → 17 件（発行 9 件、拒否 8 件）。…
 
 12/12 件が期待どおり
 ```

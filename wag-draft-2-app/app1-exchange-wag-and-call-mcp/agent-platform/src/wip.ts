@@ -6,9 +6,11 @@
  * 公開鍵は、issuer の URL 配下で、openid-configuration と JWK Set として公開する。
  */
 import { randomUUID } from 'node:crypto';
+import { summarizeJwt, type Party } from '@wag-sample/trace';
 import { Hono } from 'hono';
 import { SignJWT, type JWTPayload } from 'jose';
 import { loadSigningKey } from './signing-key.js';
+import { agentParty, checker, tracer } from './trace.js';
 
 /** WAG の JOSE ヘッダーの typ（§5.1 の MUST）。この WIP は、ほかの種類の JWT にこの値を使わない。 */
 export const WAG_TYP = 'oauth-wag+jwt';
@@ -66,17 +68,24 @@ export async function createWorkloadIdentityProvider(options: {
   lifetimeSeconds: number;
   /** 署名鍵を置くファイル。次に起動したときも同じ鍵を使う（signing-key.ts）。省略すると、鍵はメモリーにだけある */
   keyFile?: string;
+  /** 動きの記録での列と名前（trace.ts） */
+  party: Party;
 }): Promise<WorkloadIdentityProvider> {
   const { issuer, authorizationServers, lifetimeSeconds } = options;
+  const wip = tracer.as(options.party);
 
   // 流れの 1：署名用の鍵の組を作る（ファイルがあれば、前に作った鍵を読む）。
-  const { privateKey, publicJwk, kid } = await loadSigningKey({ alg: 'ES256', file: options.keyFile });
+  const { privateKey, publicJwk, kid, origin } = await loadSigningKey({ alg: 'ES256', file: options.keyFile });
   const jwks = { keys: [publicJwk] };
   const jwksUri = `${issuer}/jwks.json`;
+  wip.note(`署名鍵（ES256）を${origin}。kid は ${kid}`);
+  wip.note(`WAG を発行してよい認可サーバー: ${authorizationServers.join('、')}。WAG の有効期間は ${lifetimeSeconds} 秒`);
 
   // issuer の URL 配下で、メタデータと公開鍵を公開する（§6.1）。
   // 認可サーバーは、登録した jwks_uri から鍵を取る。鍵を入れ替えても、認可サーバーの管理者の作業は要らない（§6.1 の SHOULD）。
   const routes = new Hono();
+  // 受けたリクエストと応答を記録する（動きを見るためだけ）。
+  routes.use(tracer.middleware(options.party));
   routes.get('/.well-known/openid-configuration', (c) => c.json({ issuer, jwks_uri: jwksUri }));
   routes.get('/jwks.json', (c) => c.json(jwks));
 
@@ -107,13 +116,40 @@ export async function createWorkloadIdentityProvider(options: {
     issuer,
     jwksUri,
     routes,
-    async issueWag(agent, request) {
-      // ランチャーに設定した認可サーバーにだけ発行する（流れの 2）。
-      if (!authorizationServers.includes(request.audience)) {
-        throw new Error(`The platform does not issue a WAG for ${request.audience}`);
-      }
-      return sign(build(agent, request));
+    issueWag(agent, request) {
+      // Agent のランタイムから発行関数への呼び出しとして記録する。
+      return tracer.call(
+        agentParty(agent),
+        options.party,
+        'WAG の発行関数を呼ぶ',
+        async () => {
+          // ランチャーに設定した認可サーバーにだけ発行する（流れの 2）。
+          if (!authorizationServers.includes(request.audience)) {
+            wip.note(`${request.audience} は、WAG を発行してよい認可サーバーではないので、発行しない`);
+            throw new Error(`The platform does not issue a WAG for ${request.audience}`);
+          }
+          const parts = build(agent, request);
+          const wag = await sign(parts);
+          wip.note(`WAG に署名した: ${summarizeJwt(parts)}`);
+          return wag;
+        },
+        { args: request, describe: () => 'WAG' },
+      );
     },
-    forChecks: { build, sign },
+    forChecks: {
+      build,
+      sign: (parts) =>
+        tracer.call(
+          checker.party,
+          options.party,
+          '確かめるための署名を頼む（書き換えた WAG）',
+          async () => {
+            const wag = await sign(parts);
+            wip.note(`渡されたヘッダーとクレームに、そのまま署名した: ${summarizeJwt(parts)}`);
+            return wag;
+          },
+          { args: parts, describe: () => '書き換えた WAG' },
+        ),
+    },
   };
 }

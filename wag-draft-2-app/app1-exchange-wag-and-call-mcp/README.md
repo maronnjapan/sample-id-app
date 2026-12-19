@@ -65,8 +65,10 @@ npm run app1
 ```
 
 認可サーバーと MCP サーバーを起動し、ポートが待ち受けを始めたら `agent-platform` を動かします。
-`agent-platform` は、流れをひととおり動かして途中の値を表示したあと、「確かめること」を順に実行し、`10/10 件が期待どおり` と表示してサーバーを止め、終了コード 0 で終わります。
+`agent-platform` は、流れをひととおり動かしたあと、「確かめること」を順に実行し、`10/10 件が期待どおり` と表示してサーバーを止め、終了コード 0 で終わります。
 一つでも期待と違えば、終了コード 1 で終わります。
+その間、どのロールが何をしたかを端末に表示し、終わる前に `traces/app1.html` にまとめます。
+ブラウザで開くと、リクエストと各ロールの処理を、シーケンス図で一歩ずつ見られます（[動きを見る](../../README.md#動きを見る)）。
 
 サーバーを起動したままにして、`agent-platform` だけを何度も動かすこともできます。
 
@@ -83,19 +85,22 @@ cd app1-exchange-wag-and-call-mcp/agent-platform && npm start
 
 ## WAG とアクセストークン
 
-WAG の中身は次のとおりです（`npm run app1` の表示から）。
+WAG の中身は次のとおりです。
+`traces/app1.html` で `POST /token` のリクエストを選ぶと、`assertion` を復号したヘッダーとクレームを、同じように見られます。
 
-```text
-header: { typ: 'oauth-wag+jwt', alg: 'ES256', kid: 'Hh43NJYAkbcEMzAnYSpjvJQj5f9Vxe7OawWz4YH5Zbo' }
-claims: {
-  iss: 'https://localhost:4101',
-  sub: 'agent/c7ac9095-a074-4d0d-8b9e-0d0dbd947c15',
-  aud: 'https://localhost:4102',
-  iat: 1797151102,
-  exp: 1797151147,
-  jti: '99802e2a-875c-4540-970a-f3b4c3ea494e',
-  nickname: 'Ticket triage',
-  scope: 'tickets:read'
+```json
+{
+  "header": { "typ": "oauth-wag+jwt", "alg": "ES256", "kid": "Hh43NJYAkbcEMzAnYSpjvJQj5f9Vxe7OawWz4YH5Zbo" },
+  "claims": {
+    "iss": "https://localhost:4101",
+    "sub": "agent/c7ac9095-a074-4d0d-8b9e-0d0dbd947c15",
+    "aud": "https://localhost:4102",
+    "iat": 1797151102,
+    "exp": 1797151147,
+    "jti": "99802e2a-875c-4540-970a-f3b4c3ea494e",
+    "nickname": "Ticket triage",
+    "scope": "tickets:read"
+  }
 }
 ```
 
@@ -120,28 +125,59 @@ claims: {
 
 「（追加）」の 2 件は、求められた「確かめること」にはありませんが、`invalid_scope` と `client_id` の扱いを確かめるために足しました。
 
+確かめることは、1 件ずつ区切りの見出し（`== 確かめること 3: 署名の不一致 ==`）、作り方、期待を表示してから実行し、最後に期待どおりだったかを表示します。
+
 ```text
-== 確かめること ==
-✔ 正常: 交換して RS を呼べる。トークン応答に refresh_token がない。アクセストークンの aud が RS
-    → 200。応答のキーは access_token, token_type, expires_in, scope。aud は ["https://localhost:4103/mcp"]。RS の whoami は {"sub":"acme-platform:agent/d9b07545-708d-4d2b-a4fc-e460cdd5caba","scope":"tickets:read"}
-✔ 未登録の iss: invalid_grant
-    → 400 invalid_grant（An administrator of the authorization server must act: no Workload Identity Provider registration matches the assertion）
-✔ 署名の不一致: invalid_grant
-    → 400 invalid_grant（The platform must act: the assertion signature cannot be verified with the keys registered for its issuer）
-✔ typ 違い: invalid_grant
-    → 400 invalid_grant（The platform must act: the assertion typ must be oauth-wag+jwt）
-✔ aud 違い: invalid_grant
-    → 400 invalid_grant（The platform must act: the assertion aud must be the issuer identifier of this authorization server, as a single value）
-✔ 期限切れ: invalid_grant
-    → 400 invalid_grant（The platform must act: the assertion has expired）
-✔ jti の再利用: invalid_grant
-    → 1 回目は 200、2 回目は 400 invalid_grant（The platform must act: the assertion jti has already been used）
-✔ 許可していない resource: invalid_target
-    → 400 invalid_target（An administrator of the authorization server must act: the agent holds no permission for the requested resource）
-✔ （追加）許可していない scope: invalid_scope
-    → 400 invalid_scope（An administrator of the authorization server must act: the agent holds no permission for the requested scope: tickets:write）
-✔ （追加）client_id に意味を持たせない: 送っても無視して発行する
-    → client_id=some-client を付けても 200。アクセストークンの client_id は acme-platform:agent/d9b07545-708d-4d2b-a4fc-e460cdd5caba
+[agent-platform] == 確かめること 3: 署名の不一致 ==
+[agent-platform] 作り方: iss と kid は正しいまま、別の鍵で署名した WAG
+[agent-platform] 期待: 400 invalid_grant
+[agent-platform] 確かめること: WIP と同じ iss と kid のまま、その場で作った別の鍵（ES256）で署名した
+[agent-platform] 確かめること: WAG をトークンエンドポイントに出す（resource は https://localhost:4103/mcp）
+[as] POST /token（確かめることから）
+[as]   WAG を受け取った（署名はまだ確かめていない）: typ oauth-wag+jwt、iss https://localhost:4101、sub agent/61dbada4...、aud https://localhost:4102、scope tickets:read、jti 0e316c96...、44 秒後に切れる
+[as]   → 400 invalid_grant（The platform must act: the assertion signature cannot be verified with the keys registered for its issuer）
+[agent-platform] → ✔ 期待どおり: 400 invalid_grant（The platform must act: the assertion signature cannot be verified with the keys registered for its issuer）
+```
+
+見出しと結果の行だけを抜き出すと、次のとおりです。
+
+```text
+== 確かめること 1: 正常 ==
+→ ✔ 期待どおり: 200。応答のキーは access_token, token_type, expires_in, scope。aud は ["https://localhost:4103/mcp"]。RS の whoami は {"sub":"acme-platform:agent/61dbada4...","scope":"tickets:read"}
+== 確かめること 2: 未登録の iss ==
+→ ✔ 期待どおり: 400 invalid_grant（An administrator of the authorization server must act: no Workload Identity Provider registration matches the assertion）
+== 確かめること 3: 署名の不一致 ==
+→ ✔ 期待どおり: 400 invalid_grant（The platform must act: the assertion signature cannot be verified with the keys registered for its issuer）
+== 確かめること 4: typ 違い ==
+→ ✔ 期待どおり: 400 invalid_grant（The platform must act: the assertion typ must be oauth-wag+jwt）
+== 確かめること 5: aud 違い ==
+→ ✔ 期待どおり: 400 invalid_grant（The platform must act: the assertion aud must be the issuer identifier of this authorization server, as a single value）
+== 確かめること 6: 期限切れ ==
+→ ✔ 期待どおり: 400 invalid_grant（The platform must act: the assertion has expired）
+== 確かめること 7: jti の再利用 ==
+→ ✔ 期待どおり: 1 回目は 200、2 回目は 400 invalid_grant（The platform must act: the assertion jti has already been used）
+== 確かめること 8: 許可していない resource ==
+→ ✔ 期待どおり: 400 invalid_target（An administrator of the authorization server must act: the agent holds no permission for the requested resource）
+== 確かめること 9: （追加）許可していない scope ==
+→ ✔ 期待どおり: 400 invalid_scope（An administrator of the authorization server must act: the agent holds no permission for the requested scope: tickets:write）
+== 確かめること 10: （追加）client_id に意味を持たせない ==
+→ ✔ 期待どおり: client_id=some-client を付けても 200。アクセストークンの client_id は acme-platform:agent/61dbada4...
+```
+
+最後に、結果をまとめて表示します。
+
+```text
+== 確かめることの結果 ==
+✔ 正常
+✔ 未登録の iss
+✔ 署名の不一致
+✔ typ 違い
+✔ aud 違い
+✔ 期限切れ
+✔ jti の再利用
+✔ 許可していない resource
+✔ （追加）許可していない scope
+✔ （追加）client_id に意味を持たせない
 
 10/10 件が期待どおり
 ```

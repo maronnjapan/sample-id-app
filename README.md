@@ -54,6 +54,8 @@ sequenceDiagram
 wag-draft-2-app/
 ├── package.json                 npm workspaces のルート。起動のスクリプト
 ├── certs/                       npm run certs が作る証明書と、各サーバーが初回に作る署名鍵（Git には入れない）
+├── trace/                       動きの記録と、それを一歩ずつ見る HTML。どのロールの仕組みでもない、見るための道具
+├── traces/                      動かすと作られる動きの記録（Git には入れない）
 ├── app1-exchange-wag-and-call-mcp/          アプリ①
 │   ├── agent-platform/                     WIP（WAG の発行関数）、ランチャー、Agent のランタイム、確かめること
 │   ├── authorization-server/               認可サーバー。src/oidc-provider/ は CLI の生成コード
@@ -124,7 +126,7 @@ npm install
 npm run certs
 ```
 
-`npm install` は、npm workspaces で 10 個のパッケージの依存をまとめて入れます。
+`npm install` は、npm workspaces で 11 個のパッケージの依存をまとめて入れます。
 以降のコマンドも、断りがなければ `wag-draft-2-app/` で実行します。
 
 `npm run certs` は、`localhost` の自己署名証明書と秘密鍵を `certs/` に作ります（有効期間は 365 日）。
@@ -137,7 +139,7 @@ WIP と認可サーバーは、署名鍵を初めて起動したときに作り�
 MCP サーバー（jose の `createRemoteJWKSet`）は知らない `kid` なら取り直しますが、前回の取得から 30 秒は取り直さないので、認可サーバーの鍵も同じように保存します。
 鍵を作り直したいときは、サーバーを止めて `certs/` の `*-key.pem`（`localhost-key.pem` 以外）を消します。
 
-型の検査は `npm run typecheck` で、10 個のパッケージをまとめて実行できます。
+型の検査は `npm run typecheck` で、11 個のパッケージをまとめて実行できます。
 
 ## 動かし方
 
@@ -156,7 +158,8 @@ npm run app3
 ```
 
 `npm run app1` は、認可サーバーと MCP サーバーを起動し、ポートが待ち受けを始めたら `agent-platform` を動かします。
-`agent-platform` は、流れをひととおり動かして途中の値を表示したあと、「確かめること」を順に実行し、結果を ✔ と ✘ で表示します。
+`agent-platform` は、流れをひととおり動かしたあと、「確かめること」を順に実行し、結果を ✔ と ✘ で表示します。
+その間、どのロールが何をしたかを端末に表示し、終わる前に、ブラウザで一歩ずつ見られる HTML にまとめます（[動きを見る](#動きを見る)）。
 すべて期待どおりなら、`10/10 件が期待どおり` のように表示してサーバーを止め、終了コード 0 で終わります。
 一つでも期待と違えば、終了コード 1 で終わります。
 `app2`、`app3` も同じです。
@@ -177,6 +180,51 @@ cd app1-exchange-wag-and-call-mcp/agent-platform && npm start
 ```
 
 どのパッケージも証明書を `../../certs/` から読むので、パッケージのディレクトリの外からは `npm start` で起動できません（ルートからは `npm start -w @wag-app1/agent-platform` のように `-w` を付けます）。
+
+### 動きを見る
+
+`npm run app1` などは、どのロールが何をしたか、どのリクエストを送り、どう応答したかを、起きた順に端末に表示します。
+次は、アプリ①で Agent が WAG をアクセストークンに引き換えるところです。
+
+```text
+[agent-platform] Agent「Ticket triage」: WAG を jwt-bearer グラントでトークンエンドポイントに出す（resource は https://localhost:4103/mcp）。client_id もクライアント認証も送らない
+[as] POST /token（Agent「Ticket triage」から）
+[as]   WAG を受け取った（署名はまだ確かめていない）: typ oauth-wag+jwt、iss https://localhost:4101、sub agent/09d1458b...、aud https://localhost:4102、scope tickets:read、jti 1e28b259...、45 秒後に切れる
+[agent-platform] WIP: GET /jwks.json（認可サーバーから） → 200 JWK Set（鍵 1 個）
+[as]   WAG は登録 acme-platform に一致し、その登録の鍵で署名を確かめた。typ、aud、期限などのクレームも合っている
+[as]   jti 1e28b259... を使用済みとして覚えた
+[as]   登録 acme-platform の方針: この WIP の Agent には、どれにも scope tickets:read と resource https://localhost:4103/mcp を許可する
+[as]   アクセストークンを発行した: sub acme-platform:agent/09d1458b...、aud https://localhost:4103/mcp、scope tickets:read、105 秒後に切れる
+[as]   → 200 access_token
+```
+
+- 先頭の `[as]` などは、その行を出したプロセスです。`agent-platform` の行には、続けて、どのロール（WIP、ランチャー、Agent、確かめること）の行かを書きます。
+- `POST /token（Agent「Ticket triage」から）` は、サーバーが受けたリクエストと、それを送ったロールです。字下げした行は、応答するまでにそのサーバーがしたことで、`→` の行が応答です。途中に何もない短いやり取りは、`GET /jwks.json（認可サーバーから） → 200 JWK Set（鍵 1 個）` のように 1 行にします。
+- UUID は、端末では先頭の 8 文字に縮めます（`09d1458b...`）。記録には元の値が残ります。
+
+端末では、流れが速すぎて追いにくく、リクエストの中身も見えません。
+そこで `agent-platform` は、終わる前に、すべてのプロセスの動きを `traces/app1.html`（アプリ②③は `traces/app2.html`、`traces/app3.html`）にまとめ、そのパスを表示します。
+
+```text
+動きの記録: file:///…/wag-draft-2-app/traces/app1.html
+```
+
+ブラウザで開くと、シーケンス図の上で、一歩ずつ進めて見られます。
+
+| 場所 | 見えるもの |
+|---|---|
+| 左 | 区切り（起動、流れ、確かめることの 1 件ずつ）と、確かめることの結果（✔、✘）。押すと、その区切りに移る |
+| 中 | シーケンス図。リクエスト（実線）、応答（破線。400 以上は赤）、同じプロセスの中の関数の呼び出し（紫。WAG の発行関数など）、各ロールのメモ（点と枠）。リクエストを処理している間は、受けた側の列に帯が出る |
+| 右 | 選んだ一歩の中身。HTTP のヘッダーと本文、フォームの値、WAG とアクセストークンを復号したヘッダーとクレーム（`exp` などには、その時点から何秒後かを添える）、その一歩を起こしたコードの場所 |
+
+← → で一歩ずつ、PageUp と PageDown で区切りごとに進みます。
+「自動で進める」は、選んだ間隔で一歩ずつ進めます。
+「MCP の初期化も出す」を外すと、MCP の `initialize` などのやり取りを省き、ツールの呼び出しだけを見られます。
+
+記録の元は、各プロセスが書く `traces/<アプリ>/<プロセス>.jsonl`（1 行に 1 つの JSON）です。
+`traces/` は Git に入れず、動かすたびに作り直します。
+`:servers` でサーバーを起動したままにしたときも、`agent-platform` を動かすたびに、その回の動きと、サーバーの起動時の設定だけをまとめます。
+記録は動きを見るためだけのもので、どのロールの仕組みにも関わりません（[`trace/`](./wag-draft-2-app/trace/)）。
 
 ### うまく動かないとき
 

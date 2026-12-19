@@ -68,7 +68,7 @@ npm run app1
 `agent-platform` は、流れをひととおり動かしたあと、「確かめること」を順に実行し、`10/10 件が期待どおり` と表示してサーバーを止め、終了コード 0 で終わります。
 一つでも期待と違えば、終了コード 1 で終わります。
 その間、どのロールが何をしたかを端末に表示し、終わる前に `traces/app1.html` にまとめます。
-ブラウザで開くと、リクエストと各ロールの処理を、シーケンス図で一歩ずつ見られます（[動きを見る](../../README.md#動きを見る)）。
+ブラウザで開くと、リクエストと応答を、シーケンス図で一歩ずつ見られます（[動きを見る](../../README.md#動きを見る)）。
 
 サーバーを起動したままにして、`agent-platform` だけを何度も動かすこともできます。
 
@@ -131,8 +131,7 @@ WAG の中身は次のとおりです。
 [agent-platform] == 確かめること 3: 署名の不一致 ==
 [agent-platform] 作り方: iss と kid は正しいまま、別の鍵で署名した WAG
 [agent-platform] 期待: 400 invalid_grant
-[agent-platform] 確かめること: WIP と同じ iss と kid のまま、その場で作った別の鍵（ES256）で署名した
-[agent-platform] 確かめること: WAG をトークンエンドポイントに出す（resource は https://localhost:4103/mcp）
+[agent-platform] 確かめること: iss と kid は正しいまま、その場で作った別の鍵（ES256）で署名した WAG をトークンエンドポイントに出す（resource は https://localhost:4103/mcp）
 [as] POST /token（確かめることから）
 [as]   WAG を受け取った（署名はまだ確かめていない）: typ oauth-wag+jwt、iss https://localhost:4101、sub agent/61dbada4...、aud https://localhost:4102、scope tickets:read、jti 0e316c96...、44 秒後に切れる
 [as]   → 400 invalid_grant（The platform must act: the assertion signature cannot be verified with the keys registered for its issuer）

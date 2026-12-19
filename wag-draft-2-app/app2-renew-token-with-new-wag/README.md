@@ -70,7 +70,7 @@ npm run app2
 WAG の期限切れを確かめるために 70 秒あまり待つので、終わるまでに 1 分半ほどかかります。
 すべて期待どおりなら `4/4 件が期待どおり` と表示し、終了コード 0 で終わります。
 その間、どのロールが何をしたかを端末に表示し、終わる前に `traces/app2.html` にまとめます。
-ブラウザで開くと、リクエストと各ロールの処理を、シーケンス図で一歩ずつ見られます（[動きを見る](../../README.md#動きを見る)）。
+ブラウザで開くと、リクエストと応答を、シーケンス図で一歩ずつ見られます（[動きを見る](../../README.md#動きを見る)）。
 
 サーバーを起動したままにして、`agent-platform` だけを動かすこともできます。
 
@@ -110,7 +110,7 @@ WAG の有効期間は 10 秒ですが、認可サーバーは時刻のずれを
 [mcp]   → 401 invalid_token（WWW-Authenticate: Bearer error="invalid_token", error_description="the access token has expired", resource_metadata="https://localhost:4203/.well-known/oauth-protected-resource/mcp"）
 [agent-platform] Agent「Lazy agent」: 401 を受けた（WWW-Authenticate: Bearer error="invalid_token", error_description="the access token has expired", resource_metadata="https://localhost:4203/.well-known/oauth-protected-resource/mcp"）
 [agent-platform] Agent「Lazy agent」: 認可サーバーは、前に確かめた https://localhost:4202 を使う（見つけ直さない）
-[agent-platform] Agent「Lazy agent」: 発行関数で、新しい WAG を作る（aud は https://localhost:4202、scope は tickets:read）
+[agent-platform] Agent「Lazy agent」: 401 を受けたので、発行関数で新しい WAG を作る（aud は https://localhost:4202、scope は tickets:read）
 [agent-platform] WIP: WAG に署名した: typ oauth-wag+jwt、iss https://localhost:4201、sub agent/60ea8c79...、aud https://localhost:4202、scope tickets:read、jti 11d1ca8c...、9 秒後に切れる
 [agent-platform] Agent「Lazy agent」: WAG を jwt-bearer グラントでトークンエンドポイントに出す（resource は https://localhost:4203/mcp）
 [as] POST /token（Agent「Lazy agent」から）

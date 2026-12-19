@@ -29,16 +29,17 @@ export async function runChecks(options: {
       ...init,
       headers: { authorization: `Bearer ${centralIdp.adminToken}`, 'content-type': 'application/json' },
     });
-  /** WAG をトークンエンドポイントに出す。 */
-  const exchange = (params: { assertion: string; resource: string; scope?: string }) => {
+  /** WAG をトークンエンドポイントに出す。`what` は、どんな WAG かの説明で、記録にだけ使う。 */
+  const exchange = (params: { assertion: string; resource: string; scope?: string; what?: string }) => {
+    const { what = 'WAG', ...request } = params;
     checker.note(
-      `WAG をトークンエンドポイントに出す（resource は ${params.resource}、${params.scope === undefined ? 'scope は求めない' : `scope は ${params.scope}`}）`,
+      `${what} をトークンエンドポイントに出す（resource は ${request.resource}、${request.scope === undefined ? 'scope は求めない' : `scope は ${request.scope}`}）`,
     );
-    return exchangeWag(centralIdp.tokenEndpoint, params, checker.fetch);
+    return exchangeWag(centralIdp.tokenEndpoint, request, checker.fetch);
   };
   /** WAG を作り、resource を指定して交換する。scope は求めず、中央 IdP が変換表で決める。 */
-  const exchangeFor = async (agent: LaunchedAgent, resource: string) =>
-    exchange({ assertion: await agent.issueWag({ audience }), resource });
+  const exchangeFor = async (agent: LaunchedAgent, resource: string, what = `ロール ${agent.roles.join(' ')} の WAG`) =>
+    exchange({ assertion: await agent.issueWag({ audience }), resource, what });
   /** MCP サーバーに、アクセストークンを付けた JSON-RPC のメッセージを、MCP の SDK を通さずに直接送る。 */
   const postMcp = (resource: string, accessToken: string, message: unknown) =>
     checker.fetch(resource, {
@@ -123,7 +124,10 @@ export async function runChecks(options: {
         party: { lane: 'wip-unregistered', name: '未登録の WIP' },
       });
       const wag = await unregistered.issueWag({ sub: 'agent/unregistered', roles: ['databases-team'] }, { audience });
-      return expectTokenError(await exchange({ assertion: wag, resource: mcpX }), 'invalid_grant');
+      return expectTokenError(
+        await exchange({ assertion: wag, resource: mcpX, what: '登録していない WIP（https://localhost:4309）が発行した WAG' }),
+        'invalid_grant',
+      );
     }),
   );
 
@@ -135,7 +139,10 @@ export async function runChecks(options: {
       wag.claims.iat = now - 165;
       wag.claims.exp = now - 120;
       checker.note('正しく組み立てた WAG の iat を 165 秒前に、exp を 120 秒前に書き換えて、WIP に署名させる');
-      return expectTokenError(await exchange({ assertion: await acme.wip.forChecks.sign(wag), resource: mcpX }), 'invalid_grant');
+      return expectTokenError(
+        await exchange({ assertion: await acme.wip.forChecks.sign(wag), resource: mcpX, what: 'exp を 120 秒前にした WAG' }),
+        'invalid_grant',
+      );
     }),
   );
 
@@ -143,10 +150,8 @@ export async function runChecks(options: {
     await check('jti の再利用', { how: '同じ WAG を X と Y に使う', expect: 'X は 200、Y は 400 invalid_grant' }, async () => {
       const agent = acme.launcher.launch({ nickname: 'Replay', roles: ['databases-team'] });
       const wag = await agent.issueWag({ audience });
-      checker.note('1 回目: X を求めて出す');
       const first = await exchange({ assertion: wag, resource: mcpX });
-      checker.note('2 回目: 同じ WAG（同じ jti）を、Y を求めて出す');
-      const second = await exchange({ assertion: wag, resource: mcpY });
+      const second = await exchange({ assertion: wag, resource: mcpY, what: 'X に出したのと同じ WAG' });
       return `1 回目（X）は ${expectGranted(first)}、同じ WAG の 2 回目（Y）は ${expectTokenError(second, 'invalid_grant')}`;
     }),
   );
@@ -177,10 +182,11 @@ export async function runChecks(options: {
       async () => {
         // Globex の Agent が、Acme の表にある databases-team を名乗る。Globex の表には databases-team がない。
         const sameName = globex.launcher.launch({ nickname: 'Globex DB helper', roles: ['databases-team'] });
-        const refused = expectTokenError(await exchangeFor(sameName, mcpX), 'invalid_target');
+        const refused = expectTokenError(await exchangeFor(sameName, mcpX, 'WIP Globex が発行した、ロール databases-team の WAG'), 'invalid_target');
         // Globex の登録そのものは有効で、Globex の表にある auditors なら Y を使える。
         const auditor = globex.launcher.launch({ nickname: 'Globex auditor', roles: ['auditors'] });
-        return `Globex の databases-team は X で ${refused}。Globex の auditors は Y で ${expectGranted(await exchangeFor(auditor, mcpY))}`;
+        const granted = expectGranted(await exchangeFor(auditor, mcpY, 'WIP Globex が発行した、ロール auditors の WAG'));
+        return `Globex の databases-team は X で ${refused}。Globex の auditors は Y で ${granted}`;
       },
     ),
   );
@@ -217,7 +223,10 @@ export async function runChecks(options: {
         // WAG は tickets:read だけを主張する。変換表は comments:write も許可するが、WIP が主張していない scope は出さない（draft-02 §5.1）。
         const agent = acme.launcher.launch({ nickname: 'Scope stretcher', roles: ['databases-team'] });
         const assertion = await agent.issueWag({ audience, scope: 'tickets:read' });
-        return expectTokenError(await exchange({ assertion, resource: mcpX, scope: 'tickets:read comments:write' }), 'invalid_scope');
+        return expectTokenError(
+          await exchange({ assertion, resource: mcpX, scope: 'tickets:read comments:write', what: 'tickets:read だけを主張した WAG' }),
+          'invalid_scope',
+        );
       },
     ),
   );

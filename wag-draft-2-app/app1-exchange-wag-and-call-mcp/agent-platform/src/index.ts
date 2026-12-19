@@ -67,6 +67,6 @@ const viewer = writeViewer({
   title: 'アプリ① WAG を交換して MCP サーバーを呼ぶ',
   lanes: LANES,
 });
-console.log(`\n動きの記録: ${viewer}\n（ブラウザで開くと、リクエストと各ロールの処理を、シーケンス図で一歩ずつ見られる）`);
+console.log(`\n動きの記録: ${viewer}\n（ブラウザで開くと、リクエストと応答を、シーケンス図で一歩ずつ見られる）`);
 server.close();
 process.exit(ok ? 0 : 1);

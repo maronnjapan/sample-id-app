@@ -20,8 +20,9 @@ export async function runChecks(options: {
   const { wip, agent, config } = options;
   const audience = config.authorizationServer.issuer;
   const { tokenEndpoint } = await discoverAuthorizationServer(audience, checker);
-  const exchange = (assertion: string, resource = config.resource) => {
-    checker.note(`WAG をトークンエンドポイントに出す（resource は ${resource}）`);
+  /** WAG をトークンエンドポイントに出す。`what` は、どんな WAG かの説明で、記録にだけ使う。 */
+  const exchange = (assertion: string, what = 'WAG', resource = config.resource) => {
+    checker.note(`${what} をトークンエンドポイントに出す（resource は ${resource}）`);
     return exchangeWag(tokenEndpoint, { assertion, resource }, checker.fetch);
   };
   /** この Agent に正しく発行される WAG と同じヘッダーとクレーム。書き換えてから署名する。 */
@@ -58,7 +59,8 @@ export async function runChecks(options: {
           lifetimeSeconds: 45,
           party: { lane: 'wip-unregistered', name: '未登録の WIP' },
         });
-        return expectTokenError(await exchange(await unregistered.issueWag(agent, { audience })), 'invalid_grant');
+        const wag = await unregistered.issueWag(agent, { audience });
+        return expectTokenError(await exchange(wag, '登録していない WIP（https://localhost:4109）が発行した WAG'), 'invalid_grant');
       },
     ),
   );
@@ -71,8 +73,8 @@ export async function runChecks(options: {
         // 登録した WIP と同じ iss と kid を名乗り、別の鍵で署名した WAG。
         const { privateKey } = await generateKeyPair('ES256');
         const { header, claims } = parts();
-        checker.note('WIP と同じ iss と kid のまま、その場で作った別の鍵（ES256）で署名した');
-        return expectTokenError(await exchange(await new SignJWT(claims).setProtectedHeader(header).sign(privateKey)), 'invalid_grant');
+        const wag = await new SignJWT(claims).setProtectedHeader(header).sign(privateKey);
+        return expectTokenError(await exchange(wag, 'iss と kid は正しいまま、その場で作った別の鍵（ES256）で署名した WAG'), 'invalid_grant');
       },
     ),
   );
@@ -81,7 +83,7 @@ export async function runChecks(options: {
     await check('typ 違い', { how: 'typ を JWT にした WAG', expect: '400 invalid_grant' }, async () => {
       const wag = parts();
       wag.header.typ = 'JWT';
-      return expectTokenError(await exchange(await wip.forChecks.sign(wag)), 'invalid_grant');
+      return expectTokenError(await exchange(await wip.forChecks.sign(wag), 'typ を JWT にした WAG'), 'invalid_grant');
     }),
   );
 
@@ -89,7 +91,7 @@ export async function runChecks(options: {
     await check('aud 違い', { how: 'aud をほかの認可サーバーにした WAG', expect: '400 invalid_grant' }, async () => {
       const wag = parts();
       wag.claims.aud = 'https://localhost:4999';
-      return expectTokenError(await exchange(await wip.forChecks.sign(wag)), 'invalid_grant');
+      return expectTokenError(await exchange(await wip.forChecks.sign(wag), 'aud を https://localhost:4999 にした WAG'), 'invalid_grant');
     }),
   );
 
@@ -100,7 +102,7 @@ export async function runChecks(options: {
       const now = Math.floor(Date.now() / 1000);
       wag.claims.iat = now - 165;
       wag.claims.exp = now - 120;
-      return expectTokenError(await exchange(await wip.forChecks.sign(wag)), 'invalid_grant');
+      return expectTokenError(await exchange(await wip.forChecks.sign(wag), 'exp を 120 秒前にした WAG'), 'invalid_grant');
     }),
   );
 
@@ -112,8 +114,7 @@ export async function runChecks(options: {
         const wag = await agent.issueWag({ audience, scope: config.scope });
         const first = await exchange(wag);
         if (first.status !== 200) throw new Error(`the first presentation answered ${first.status}`);
-        checker.note('1 回目は 200 だった。同じ WAG を、もう一度出す');
-        return `1 回目は 200、2 回目は ${expectTokenError(await exchange(wag), 'invalid_grant')}`;
+        return `1 回目は 200、2 回目は ${expectTokenError(await exchange(wag, '1 回目と同じ WAG'), 'invalid_grant')}`;
       },
     ),
   );
@@ -124,7 +125,7 @@ export async function runChecks(options: {
       { how: 'resource を https://localhost:4103/admin にする', expect: '400 invalid_target' },
       async () => {
         const wag = await agent.issueWag({ audience, scope: config.scope });
-        return expectTokenError(await exchange(wag, 'https://localhost:4103/admin'), 'invalid_target');
+        return expectTokenError(await exchange(wag, 'WAG', 'https://localhost:4103/admin'), 'invalid_target');
       },
     ),
   );
@@ -138,7 +139,7 @@ export async function runChecks(options: {
         // 登録の方針が許可するのは tickets:read だけなので、tickets:write も主張した WAG は拒否される。
         const wag = parts();
         wag.claims.scope = 'tickets:read tickets:write';
-        return expectTokenError(await exchange(await wip.forChecks.sign(wag)), 'invalid_scope');
+        return expectTokenError(await exchange(await wip.forChecks.sign(wag), 'tickets:write も主張した WAG'), 'invalid_scope');
       },
     ),
   );

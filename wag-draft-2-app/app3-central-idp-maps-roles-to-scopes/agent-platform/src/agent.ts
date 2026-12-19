@@ -168,6 +168,7 @@ export class WagMcpClient {
         `アクセストークンの残りが ${((this.token.expiresAt - Date.now()) / 1000).toFixed(1)} 秒で、${this.options.renewBeforeExpirySeconds} 秒を切っている。送る前に作り直す`,
       );
       await this.renew('before-expiry');
+      this.actor.note('作り直したアクセストークンを付けて、リクエストを送る');
     }
 
     const response = await this.send(url, init);
@@ -269,7 +270,8 @@ export class WagMcpClient {
     const authorizationServer = this.authorizationServer;
     if (authorizationServer === undefined) throw new Error('No authorization server has been discovered yet');
     // aud を、見つけた認可サーバーの issuer にした WAG を作る。
-    this.actor.note(`発行関数で、新しい WAG を作る（aud は ${authorizationServer.issuer}、scope は ${this.scope}）`);
+    const why = reason === 'before-expiry' ? 'アクセストークンの期限が近いので' : '401 を受けたので';
+    this.actor.note(`${why}、発行関数で新しい WAG を作る（aud は ${authorizationServer.issuer}、scope は ${this.scope}）`);
     const wag = await this.agent.issueWag({ audience: authorizationServer.issuer, scope: this.scope });
     // resource にリソースサーバーを指定して交換する。
     this.actor.note(`WAG を jwt-bearer グラントでトークンエンドポイントに出す（resource は ${this.options.resource}）`);

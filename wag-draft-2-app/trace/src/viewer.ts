@@ -2,7 +2,7 @@
  * 各プロセスの記録（traces/<アプリ>/*.jsonl）を時刻順に並べ、ブラウザで開く 1 枚の HTML にまとめる。
  *
  * HTML は viewer.html に記録を埋め込んだもので、ほかのファイルもネットワークも使わない。
- * 開くと、リクエストとメモをシーケンス図に並べ、一歩ずつ進めながら、リクエストと応答の中身を見られる。
+ * 開くと、リクエストと応答をシーケンス図に並べ、一歩ずつ進めながら、その一歩の短い説明と実際の値を見られる。
  */
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';

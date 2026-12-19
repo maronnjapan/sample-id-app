@@ -19,6 +19,7 @@
     "app2:servers": "concurrently --names as,mcp \"npm start --silent -w @wag-app2/authorization-server\" \"npm start --silent -w @wag-app2/mcp-server\"",
     "app3": "concurrently --kill-others --success first --names agent-platform,idp,mcp-x,mcp-y \"wait-on tcp:4302 tcp:4303 tcp:4304 && npm start --silent -w @wag-app3/agent-platform\" \"npm start --silent -w @wag-app3/central-idp\" \"npm start --silent -w @wag-app3/mcp-server-x-tickets\" \"npm start --silent -w @wag-app3/mcp-server-y-logs\"",
     "app3:servers": "concurrently --names idp,mcp-x,mcp-y \"npm start --silent -w @wag-app3/central-idp\" \"npm start --silent -w @wag-app3/mcp-server-x-tickets\" \"npm start --silent -w @wag-app3/mcp-server-y-logs\"",
+    "trace": "npm start --silent -w @wag-sample/trace",
     "typecheck": "npm run typecheck --workspaces"
   },
   "devDependencies": {

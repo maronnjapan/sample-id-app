@@ -2,7 +2,7 @@
   "name": "@wag-sample/trace",
   "private": true,
   "type": "module",
-  "description": "動きの記録。各プロセスが受けたリクエストと応答、処理の途中のメモを記録し、ブラウザで一歩ずつ見られるシーケンス図にまとめる",
+  "description": "動きの記録。各プロセスが受けたリクエストと応答、処理の途中のメモを記録し、ブラウザで一歩ずつ見られるシーケンス図にまとめる。npm start で、それを見せるサーバーを起動する",
   "engines": {
     "node": ">=22"
   },
@@ -10,13 +10,16 @@
     ".": "./src/index.ts"
   },
   "scripts": {
+    "start": "tsx src/server.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@hono/node-server": "^2.1.11",
     "hono": "^4.13.13"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
+    "tsx": "^4.0.0",
     "typescript": "^7.0.2"
   }
 }

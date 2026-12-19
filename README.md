@@ -54,7 +54,7 @@ sequenceDiagram
 wag-draft-2-app/
 ├── package.json                 npm workspaces のルート。起動のスクリプト
 ├── certs/                       npm run certs が作る証明書と、各サーバーが初回に作る署名鍵（Git には入れない）
-├── trace/                       動きの記録と、それを一歩ずつ見る HTML。どのロールの仕組みでもない、見るための道具
+├── trace/                       動きの記録と、それを一歩ずつ見る HTML とサーバー。どのロールの仕組みでもない、見るための道具
 ├── traces/                      動かすと作られる動きの記録（Git には入れない）
 ├── app1-exchange-wag-and-call-mcp/          アプリ①
 │   ├── agent-platform/                     WIP（WAG の発行関数）、ランチャー、Agent のランタイム、確かめること
@@ -106,7 +106,7 @@ WIP は、ランタイムから呼ばれる関数（WAG の発行関数）とし
 - Node.js 22 以上（npm を含む）
 - `openssl`（証明書を作るため）
 - macOS か Linux のシェル（`npm` のスクリプトが `VAR=value コマンド` の形を使うため。Windows では WSL を使う）
-- 空いているポート 4101〜4103、4201〜4203、4301〜4305
+- 空いているポート 4101〜4103、4201〜4203、4301〜4305（動きの記録をサーバーで見るときは 4000 も）
 
 ### 依存と証明書の準備
 
@@ -203,13 +203,26 @@ cd app1-exchange-wag-and-call-mcp/agent-platform && npm start
 - UUID は、端末では先頭の 8 文字に縮めます（`09d1458b...`）。記録には元の値が残ります。
 
 端末では、流れが速すぎて追いにくく、リクエストの中身も見えません。
-そこで `agent-platform` は、終わる前に、すべてのプロセスの動きを `traces/app1.html`（アプリ②③は `traces/app2.html`、`traces/app3.html`）にまとめ、そのパスを表示します。
+そこで `agent-platform` は、終わる前に、すべてのプロセスの動きを `traces/app1.html`（アプリ②③は `traces/app2.html`、`traces/app3.html`）にまとめ、その場所を表示します。
 
 ```text
-動きの記録: file:///…/wag-draft-2-app/traces/app1.html
+動きの記録（ブラウザで開くと、シーケンス図で一歩ずつ見られる）
+  ファイル: file:///…/wag-draft-2-app/traces/app1.html
+  サーバー（npm run trace で起動したとき）: http://localhost:4000/app1.html
 ```
 
-ブラウザで開くと、シーケンス図の上で、一歩ずつ進めて見られます。
+ファイルをそのままブラウザで開くか、記録を見せるサーバーを起動して開きます。
+
+```bash
+npm run trace
+```
+
+`npm run trace` は、`traces/` の記録を `http://localhost:4000/` で見せるサーバーを起動します。
+`/` は一覧で、アプリごとに、記録した時刻と確かめることの結果が並びます。
+サーバーは開くたびに `traces/` を読み直すので、起動したままアプリを動かし直し、ブラウザで再読み込みすれば、最新の回が見られます。
+ブラウザから開くので、証明書の要らない HTTP で待ち受けます。
+
+どちらで開いても、シーケンス図の上で、一歩ずつ進めて見られます。
 
 - 図には、リクエスト（実線）、応答（破線。400 以上は赤）、同じプロセスの中の関数の呼び出し（紫。WAG の発行関数など）を、起きた順に並べます。MCP の SDK が裏で送る `notifications/initialized` と、SSE を開く GET は省きます。
 - 選んだ一歩について、何をしたかを 1〜2 行で説明し、実際の値を出します。値は、URL、`Authorization` と `WWW-Authenticate` のヘッダー、フォームと JSON の本文、WAG とアクセストークンを復号したヘッダーとクレーム（`exp` などには、何秒後かを添える）です。

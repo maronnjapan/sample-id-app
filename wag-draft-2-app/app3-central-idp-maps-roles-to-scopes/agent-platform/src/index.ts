@@ -91,7 +91,9 @@ const viewer = writeViewer({
   title: 'アプリ③ 中央 IdP がロールを MCP サーバーと scope に変換する',
   lanes: LANES,
 });
-console.log(`\n動きの記録: ${viewer}\n（ブラウザで開くと、リクエストと応答を、シーケンス図で一歩ずつ見られる）`);
+console.log(
+  `\n動きの記録（ブラウザで開くと、シーケンス図で一歩ずつ見られる）\n  ファイル: ${viewer.file}\n  サーバー（npm run trace で起動したとき）: ${viewer.server}`,
+);
 acme.server.close();
 globex.server.close();
 process.exit(ok ? 0 : 1);

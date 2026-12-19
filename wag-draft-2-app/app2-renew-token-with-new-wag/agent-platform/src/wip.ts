@@ -10,7 +10,7 @@ import { summarizeJwt, type Party } from '@wag-sample/trace';
 import { Hono } from 'hono';
 import { SignJWT, type JWTPayload } from 'jose';
 import { loadSigningKey } from './signing-key.js';
-import { agentParty, checker, tracer } from './trace.js';
+import { agentParty, tracer } from './trace.js';
 
 /** WAG の JOSE ヘッダーの typ（§5.1 の MUST）。この WIP は、ほかの種類の JWT にこの値を使わない。 */
 export const WAG_TYP = 'oauth-wag+jwt';
@@ -32,7 +32,7 @@ export interface WagRequest {
 }
 
 /** WAG の JOSE ヘッダーとクレーム。 */
-export interface WagParts {
+interface WagParts {
   header: { typ: string; alg: string; kid: string };
   claims: JWTPayload;
 }
@@ -44,14 +44,6 @@ export interface WorkloadIdentityProvider {
   routes: Hono;
   /** WAG の発行関数。ランチャーが、Agent ごとにその Agent の値を束縛してランタイムに渡す。 */
   issueWag(agent: AgentIdentity, request: WagRequest): Promise<string>;
-  /**
-   * 確かめる（checks.ts）ためだけに使う、WAG の組み立てと署名。
-   * 書き換えた WAG を作るのに使う。本来の WIP は、任意のクレームに署名する関数を外に出さない。
-   */
-  forChecks: {
-    build(agent: AgentIdentity, request: WagRequest): WagParts;
-    sign(parts: WagParts): Promise<string>;
-  };
 }
 
 /**
@@ -135,21 +127,6 @@ export async function createWorkloadIdentityProvider(options: {
         },
         { args: request, describe: () => 'WAG' },
       );
-    },
-    forChecks: {
-      build,
-      sign: (parts) =>
-        tracer.call(
-          checker.party,
-          options.party,
-          '確かめるための署名を頼む（書き換えた WAG）',
-          async () => {
-            const wag = await sign(parts);
-            wip.note(`渡されたヘッダーとクレームに、そのまま署名した: ${summarizeJwt(parts)}`);
-            return wag;
-          },
-          { args: parts, describe: () => '書き換えた WAG' },
-        ),
     },
   };
 }

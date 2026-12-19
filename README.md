@@ -13,7 +13,7 @@ WAG では、Agent を動かすプラットフォームの Workload Identity Pro
 | [アプリ②](./wag-draft-2-app/app2-renew-token-with-new-wag/README.md) | `app2-renew-token-with-new-wag/` | MCP サーバーの 401 から認可サーバーを見つけ、アクセストークンが切れたら WAG を作り直して交換する |
 | [アプリ③](./wag-draft-2-app/app3-central-idp-maps-roles-to-scopes/README.md) | `app3-central-idp-maps-roles-to-scopes/` | 中央 IdP が、WAG のロールを、MCP サーバーごとの scope に変換する |
 
-アプリごとの README に、何をしているか、シーケンス図、動かし方、確かめることを書きました。
+アプリごとの README に、何をしているか、シーケンス図、動かし方、ケース（設定を変えた動かし方）を書きました。
 共通の準備は、この README の[セットアップ](#セットアップ)にあります。
 
 Agent は LLM を使わない MCP クライアントで、決まった順にツールを呼びます。
@@ -57,7 +57,7 @@ wag-draft-2-app/
 ├── trace/                       動きの記録と、それを一歩ずつ見る HTML とサーバー。どのロールの仕組みでもない、見るための道具
 ├── traces/                      動かすと作られる動きの記録（Git には入れない）
 ├── app1-exchange-wag-and-call-mcp/          アプリ①
-│   ├── agent-platform/                     WIP（WAG の発行関数）、ランチャー、Agent のランタイム、確かめること
+│   ├── agent-platform/                     WIP（WAG の発行関数）、ランチャー、Agent のランタイム、ケース
 │   ├── authorization-server/               認可サーバー。src/oidc-provider/ は CLI の生成コード
 │   └── mcp-server/                         MCP サーバー
 ├── app2-renew-token-with-new-wag/           アプリ②。アプリ①と同じ 3 つ
@@ -82,7 +82,10 @@ wag-draft-2-app/
 | ③ | MCP サーバー Y | `https://localhost:4304/mcp` |
 | ③ | WIP Globex（agent-platform の中） | `https://localhost:4305` |
 
-確かめることの「未登録の iss」では、認可サーバーに登録していない issuer（アプリ①は `https://localhost:4109`、アプリ③は `https://localhost:4309`）の名前で WAG を作ります。このポートでは何も待ち受けません。
+WIP の URL は、ふつうの設定のときのものです。
+[ケース](#ケースを選ぶ)によっては、ほかの URL で待ち受けます。
+アプリ①の `unregistered-iss` は `https://localhost:4109`、アプリ③の `unregistered-issuer` は `https://localhost:4309` で、どちらも認可サーバーに登録していない issuer です。
+アプリ③の WIP Globex は、ケース `globex` でだけ待ち受けます（そのとき WIP Acme は待ち受けません）。
 
 プラットフォームのパッケージ（`agent-platform/`）は、WIP、ランチャー、Agent のランタイムを一つのプロセスに入れています。
 WIP は、ランタイムから呼ばれる関数（WAG の発行関数）として WAG を発行し、issuer の URL の下で openid-configuration と JWK Set を HTTPS で公開します。
@@ -106,7 +109,7 @@ WIP は、ランタイムから呼ばれる関数（WAG の発行関数）とし
 - Node.js 22 以上（npm を含む）
 - `openssl`（証明書を作るため）
 - macOS か Linux のシェル（`npm` のスクリプトが `VAR=value コマンド` の形を使うため。Windows では WSL を使う）
-- 空いているポート 4101〜4103、4201〜4203、4301〜4305（動きの記録をサーバーで見るときは 4000 も）
+- 空いているポート 4101〜4103、4109、4201〜4203、4301〜4305、4309（動きの記録をサーバーで見るときは 4000 も）
 
 ### 依存と証明書の準備
 
@@ -158,13 +161,32 @@ npm run app3
 ```
 
 `npm run app1` は、認可サーバーと MCP サーバーを起動し、ポートが待ち受けを始めたら `agent-platform` を動かします。
-`agent-platform` は、流れをひととおり動かしたあと、「確かめること」を順に実行し、結果を ✔ と ✘ で表示します。
-その間、どのロールが何をしたかを端末に表示し、終わる前に、ブラウザで一歩ずつ見られる HTML にまとめます（[動きを見る](#動きを見る)）。
-すべて期待どおりなら、`10/10 件が期待どおり` のように表示してサーバーを止め、終了コード 0 で終わります。
-一つでも期待と違えば、終了コード 1 で終わります。
+`agent-platform` は、ふつうの設定で流れを一度動かし、期待どおりなら ✔ を表示してサーバーを止め、終了コード 0 で終わります。
+期待と違えば、終了コード 1 で終わります。
+その間、どのロールが何をしたかを端末に表示し、終わる前に、その回に通った経路を、ブラウザで一歩ずつ見られる HTML にまとめます（[動きを見る](#動きを見る)）。
 `app2`、`app3` も同じです。
 
-`npm run app2` は、WAG の期限切れを確かめるために 70 秒あまり待つので、終わるまでに 1 分半ほどかかります（[アプリ②](./wag-draft-2-app/app2-renew-token-with-new-wag/README.md#確かめること)）。
+### ケースを選ぶ
+
+合わない WAG を拒否するところなどは、ふつうの設定から設定を変えた動かし方（ケース）で見ます。
+ケースは、引数で選びます。
+
+```bash
+npm run app1 wrong-key
+```
+
+`wrong-key` は、WIP が JWK Set に載せていない鍵で WAG に署名するケースで、認可サーバーは 400 `invalid_grant` で断ります。
+選べるケースと、それぞれの設定と期待は、アプリごとの README の「ケース」にあります（[アプリ①](./wag-draft-2-app/app1-exchange-wag-and-call-mcp/README.md#ケース)、[アプリ②](./wag-draft-2-app/app2-renew-token-with-new-wag/README.md#ケース)、[アプリ③](./wag-draft-2-app/app3-central-idp-maps-roles-to-scopes/README.md#ケース)）。
+一覧にないケースを付けると、選べるケースを表示して、終了コード 1 で終わります。
+
+`all` を付けると、すべてのケースを一つずつ動かし、最後に結果をまとめて表示します。
+すべて期待どおりなら `10/10 件が期待どおり` のように表示して、終了コード 0 で終わります。
+
+```bash
+npm run app1 all
+```
+
+`npm run app2 all` は、WAG の期限切れのケースで 71 秒待つので、終わるまでに 1 分半ほどかかります。
 
 ### サーバーを起動したままにする
 
@@ -174,6 +196,7 @@ npm run app1:servers
 
 `npm run app1:servers` は、認可サーバーと MCP サーバーを起動したままにします（`app2:servers`、`app3:servers` も同じ）。
 別のターミナルで `agent-platform` のディレクトリに入り、`npm start` を実行すると、`agent-platform` だけを何度でも動かせます。
+ケースは `npm start` の引数で選びます（`npm start wrong-key`、`npm start all`）。
 
 ```bash
 cd app1-exchange-wag-and-call-mcp/agent-platform && npm start
@@ -198,17 +221,18 @@ cd app1-exchange-wag-and-call-mcp/agent-platform && npm start
 [as]   → 200 access_token
 ```
 
-- 先頭の `[as]` などは、その行を出したプロセスです。`agent-platform` の行には、続けて、どのロール（WIP、ランチャー、Agent、確かめること）の行かを書きます。
+- 先頭の `[as]` などは、その行を出したプロセスです。`agent-platform` の行には、続けて、どのロール（WIP、ランチャー、Agent。アプリ③では中央 IdP の管理者も）の行かを書きます。
 - `POST /token（Agent「Ticket triage」から）` は、サーバーが受けたリクエストと、それを送ったロールです。字下げした行は、応答するまでにそのサーバーがしたことで、`→` の行が応答です。途中に何もない短いやり取りは、`GET /jwks.json（認可サーバーから） → 200 JWK Set（鍵 1 個）` のように 1 行にします。
 - UUID は、端末では先頭の 8 文字に縮めます（`09d1458b...`）。記録には元の値が残ります。
 
 端末では、流れが速すぎて追いにくく、リクエストの中身も見えません。
-そこで `agent-platform` は、終わる前に、すべてのプロセスの動きを `traces/app1.html`（アプリ②③は `traces/app2.html`、`traces/app3.html`）にまとめ、その場所を表示します。
+そこで `agent-platform` は、ケースを一つ動かすごとに、その回のすべてのプロセスの動きを HTML にまとめ、その場所を表示します。
+ふつうの設定の回は `traces/app1.html` に、ケースを選んだ回は `traces/app1-<ケース>.html`（例: `traces/app1-wrong-key.html`）に書きます。
+アプリ②③も同じです。
 
 ```text
-動きの記録（ブラウザで開くと、シーケンス図で一歩ずつ見られる）
+動きの記録: http://localhost:4000/app1.html（npm run trace で起動したサーバー）
   ファイル: file:///…/wag-draft-2-app/traces/app1.html
-  サーバー（npm run trace で起動したとき）: http://localhost:4000/app1.html
 ```
 
 ファイルをそのままブラウザで開くか、記録を見せるサーバーを起動して開きます。
@@ -218,22 +242,22 @@ npm run trace
 ```
 
 `npm run trace` は、`traces/` の記録を `http://localhost:4000/` で見せるサーバーを起動します。
-`/` は一覧で、アプリごとに、記録した時刻と確かめることの結果が並びます。
+`/` は一覧で、アプリごとに、記録のあるケースが、変えた設定、結果（✔、✘）、記録した時刻とともに並びます。
 サーバーは開くたびに `traces/` を読み直すので、起動したままアプリを動かし直し、ブラウザで再読み込みすれば、最新の回が見られます。
 ブラウザから開くので、証明書の要らない HTTP で待ち受けます。
 
 どちらで開いても、シーケンス図の上で、一歩ずつ進めて見られます。
 
 - 図には、リクエスト（実線）、応答（破線。400 以上は赤）、同じプロセスの中の関数の呼び出し（紫。WAG の発行関数など）を、起きた順に並べます。MCP の SDK が裏で送る `notifications/initialized` と、SSE を開く GET は省きます。
-- 選んだ一歩について、何をしたかを 1〜2 行で説明し、実際の値を出します。値は、URL、`Authorization` と `WWW-Authenticate` のヘッダー、フォームと JSON の本文、WAG とアクセストークンを復号したヘッダーとクレーム（`exp` などには、何秒後かを添える）です。
-- 流れと、確かめることの 1 件ずつに区切りの行があり、確かめることの最後に結果（✔、✘）の行があります。
+- 選んだ一歩について、何をしたかを 1〜2 行で説明し、実際の値を出します。値は、URL、`Authorization` と `WWW-Authenticate` のヘッダー、フォームと JSON の本文、WAG とアクセストークンを復号したヘッダーとクレーム（`exp` などには、何秒後かを添える）です。400 以上の応答では、`error_description` を理由として添えます。
+- 図に出るのは、その回に実際に通った経路だけです。上にケースの名前、変えた設定、期待を出し、図の最後に結果（✔、✘）の行があります。
 
-← → で一歩ずつ、PageUp と PageDown で区切りごとに進みます。
-図の行を押すか、上の選択欄で区切りを選んでも移れます。
+← → で一歩ずつ進みます。
+図の行を押しても移れます。
 
 記録の元は、各プロセスが書く `traces/<アプリ>/<プロセス>.jsonl`（1 行に 1 つの JSON）です。
 `traces/` は Git に入れず、動かすたびに作り直します。
-`:servers` でサーバーを起動したままにしたときも、`agent-platform` を動かすたびに、その回の動きと、サーバーの起動時の設定だけをまとめます。
+`:servers` でサーバーを起動したままにしたときも、ケースを動かすたびに、その回の動きと、サーバーの起動時の設定だけをまとめます。
 記録は動きを見るためだけのもので、どのロールの仕組みにも関わりません（[`trace/`](./wag-draft-2-app/trace/)）。
 
 ### うまく動かないとき

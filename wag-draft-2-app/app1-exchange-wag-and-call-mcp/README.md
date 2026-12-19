@@ -1,7 +1,7 @@
 # アプリ① WAG を交換して MCP サーバーを呼ぶ
 
 Agent が Workload Authorization Grant（以下 WAG）を作り、認可サーバーでアクセストークンに交換して、MCP サーバーのツールを呼ぶアプリです。
-合わない WAG（未登録の issuer、署名の不一致、期限切れなど）を、認可サーバーが拒否することも確かめます。
+設定を変えて動かすと（[ケース](#ケース)）、合わない WAG（未登録の issuer、署名の不一致、期限切れなど）を認可サーバーが拒否するところも見られます。
 
 従っている仕様は [draft-carleton-workload-authz-grant-02](https://www.ietf.org/archive/id/draft-carleton-workload-authz-grant-02.txt) で、文中の「§」はその節の番号です。
 3 つのアプリの全体と、共通の準備は、リポジトリの [README](../../README.md) にあります。
@@ -65,23 +65,36 @@ npm run app1
 ```
 
 認可サーバーと MCP サーバーを起動し、ポートが待ち受けを始めたら `agent-platform` を動かします。
-`agent-platform` は、流れをひととおり動かしたあと、「確かめること」を順に実行し、`10/10 件が期待どおり` と表示してサーバーを止め、終了コード 0 で終わります。
-一つでも期待と違えば、終了コード 1 で終わります。
+`agent-platform` は、ふつうの設定（ケース `normal`）で流れを一度動かし、期待どおりなら ✔ を表示してサーバーを止め、終了コード 0 で終わります。
+期待と違えば、終了コード 1 で終わります。
 その間、どのロールが何をしたかを端末に表示し、終わる前に `traces/app1.html` にまとめます。
-ブラウザで開くか、`npm run trace` で起動するサーバー（`http://localhost:4000/app1.html`）から、リクエストと応答をシーケンス図で一歩ずつ見られます（[動きを見る](../../README.md#動きを見る)）。
+ブラウザで開くか、`npm run trace` で起動するサーバー（`http://localhost:4000/app1.html`）から、その回に通った経路を、シーケンス図で一歩ずつ見られます（[動きを見る](../../README.md#動きを見る)）。
+
+設定を変えて動かすときは、[ケース](#ケース)を引数で選びます。
+
+```bash
+npm run app1 wrong-key
+```
+
+`all` を付けると、すべてのケースを一つずつ動かし、最後に結果をまとめて表示します。
+
+```bash
+npm run app1 all
+```
 
 サーバーを起動したままにして、`agent-platform` だけを何度も動かすこともできます。
+ケースは `npm start` の引数で選びます。
 
 ```bash
 npm run app1:servers
 ```
 
 ```bash
-cd app1-exchange-wag-and-call-mcp/agent-platform && npm start
+cd app1-exchange-wag-and-call-mcp/agent-platform && npm start wrong-key
 ```
 
 ポートは 4101〜4103 を使います。
-「未登録の iss」の確かめでは、認可サーバーに登録していない issuer（`https://localhost:4109`）の名前で WAG を作りますが、このポートでは何も待ち受けません。
+ケース `unregistered-iss` の間だけ、WIP は 4101 の代わりに、認可サーバーに登録していない `https://localhost:4109` で待ち受けます。
 
 ## WAG とアクセストークン
 
@@ -108,65 +121,83 @@ WAG の中身は次のとおりです。
 `aud` は求めた `resource`（`https://localhost:4103/mcp`）だけで、応答にリフレッシュトークンはありません（§5）。
 `expires_in` は 105 秒で、アクセストークンは WAG の期限（45 秒）に、認可サーバーが許す時刻のずれ（60 秒）を足した時刻より後まで使えません。
 
-## 確かめること
+## ケース
 
-| 確かめること | 作り方 | 結果 |
-|---|---|---|
-| 正常 | そのまま交換して MCP サーバーを呼ぶ | 200。応答に `refresh_token` がなく、アクセストークンの `aud` が MCP サーバー |
-| 未登録の iss | 認可サーバーに登録していない WIP（4109）が発行した WAG | 400 `invalid_grant` |
-| 署名の不一致 | `iss` と `kid` は正しいまま、別の鍵で署名した WAG | 400 `invalid_grant` |
-| typ 違い | `typ` を `JWT` にした WAG | 400 `invalid_grant` |
-| aud 違い | `aud` をほかの認可サーバーにした WAG | 400 `invalid_grant` |
-| 期限切れ | `exp` を 120 秒前にした WAG | 400 `invalid_grant` |
-| jti の再利用 | 同じ WAG を 2 回交換する | 1 回目は 200、2 回目は 400 `invalid_grant` |
-| 許可していない resource | `resource` を `https://localhost:4103/admin` にする | 400 `invalid_target` |
-| （追加）許可していない scope | 登録の方針が許可しない `tickets:write` も `scope` に入れた WAG | 400 `invalid_scope` |
-| （追加）client_id に意味を持たせない | トークンリクエストに `client_id=some-client` を付ける | 200。アクセストークンの `client_id` は `acme-platform:agent/…` のまま |
+ケースは、ふつうの設定（`normal`）から、設定を一つ変えた動かし方です。
+`npm run app1 <ケース>` で選び、その回に通った経路を `traces/app1-<ケース>.html`（`normal` は `traces/app1.html`）に書き出します。
 
-「（追加）」の 2 件は、求められた「確かめること」にはありませんが、`invalid_scope` と `client_id` の扱いを確かめるために足しました。
+| ケース | 名前 | 変える設定 | 期待 |
+|---|---|---|---|
+| `normal` | 正常 | なし（引数を付けないときも、これを動かす） | 200。応答に `refresh_token` がなく、アクセストークンの `aud` は MCP サーバーだけ。MCP サーバーのツールを呼べる |
+| `unregistered-iss` | 未登録の iss | WIP の issuer を、認可サーバーに登録していない `https://localhost:4109` にする（鍵も別） | 400 `invalid_grant` |
+| `wrong-key` | 署名の不一致 | WIP が、JWK Set に載せていない鍵で署名する（`iss` と `kid` は正しいまま） | 400 `invalid_grant` |
+| `typ` | typ 違い | WIP が、WAG の `typ` を `JWT` にする | 400 `invalid_grant` |
+| `aud` | aud 違い | Agent が、別の認可サーバー（`https://localhost:4999`）宛てに作った WAG を出す | 400 `invalid_grant` |
+| `expired` | 期限切れ | WIP の時計を 165 秒遅らせる（WAG の `exp` が 120 秒前になる） | 400 `invalid_grant` |
+| `jti-reuse` | jti の再利用 | Agent が仕事を 2 回して、2 回目は 1 回目の WAG をもう一度出す | 1 回目は 200、2 回目は 400 `invalid_grant` |
+| `resource` | 許可していない resource | Agent の `resource` を `https://localhost:4103/admin` にする | 400 `invalid_target` |
+| `scope` | （追加）許可していない scope | Agent が、登録の方針が許可しない `tickets:write` も、WAG の `scope` に入れる | 400 `invalid_scope` |
+| `client-id` | （追加）client_id に意味を持たせない | Agent が、トークンリクエストに `client_id=some-client` を付ける | 200。アクセストークンの `client_id` は `acme-platform:agent/…` のまま |
 
-確かめることは、1 件ずつ区切りの見出し（`== 確かめること 3: 署名の不一致 ==`）、作り方、期待を表示してから実行し、最後に期待どおりだったかを表示します。
+「（追加）」の 2 件は、求められたケースにはありませんが、`invalid_scope` と `client_id` の扱いを確かめるために足しました。
+
+ケースは、見出し（`== ケース: 署名の不一致 ==`）、変える設定、期待を表示してから動かし、最後に期待どおりだったかを表示します。
+次は、`npm run app1 wrong-key` の出力から、サーバーの起動の行を除いたものです。
 
 ```text
-[agent-platform] == 確かめること 3: 署名の不一致 ==
-[agent-platform] 作り方: iss と kid は正しいまま、別の鍵で署名した WAG
+[agent-platform] == ケース: 署名の不一致 ==
+[agent-platform] 設定: WIP が、JWK Set に載せていない鍵で署名する（iss と kid は正しいまま）
 [agent-platform] 期待: 400 invalid_grant
-[agent-platform] 確かめること: iss と kid は正しいまま、その場で作った別の鍵（ES256）で署名した WAG をトークンエンドポイントに出す（resource は https://localhost:4103/mcp）
-[as] POST /token（確かめることから）
-[as]   WAG を受け取った（署名はまだ確かめていない）: typ oauth-wag+jwt、iss https://localhost:4101、sub agent/61dbada4...、aud https://localhost:4102、scope tickets:read、jti 0e316c96...、44 秒後に切れる
+[agent-platform] WIP: 署名鍵（ES256）をファイル ../../certs/app1-wip-key.pem から読んだ。kid は yQNFUDS1mfvwED6zQE1EnC8mmWkX3n7ejfYa-DOSGho
+[agent-platform] WIP: WAG を発行してよい認可サーバー: https://localhost:4102。WAG の有効期間は 45 秒
+[agent-platform] WIP: 署名には、JWK Set に載せていない別の鍵を使う（ヘッダーの kid は yQNFUDS1mfvwED6zQE1EnC8mmWkX3n7ejfYa-DOSGho のまま）
+[agent-platform] WIP: openid-configuration と JWK Set（https://localhost:4101/jwks.json）を公開した
+[agent-platform] ランチャー: Agent を作った: sub agent/1b83c14a...、nickname Ticket triage
+[agent-platform] Agent「Ticket triage」: 認可サーバー https://localhost:4102 のメタデータを取りに行く
+[as] GET /.well-known/oauth-authorization-server（Agent「Ticket triage」から） → 200 認可サーバーのメタデータ
+[agent-platform] Agent「Ticket triage」: メタデータを確かめた: issuer が同じで、WAG のプロファイルと jwt-bearer グラントに対応している。トークンエンドポイントは https://localhost:4102/token
+[agent-platform] Agent「Ticket triage」: 発行関数で WAG を作る（aud は認可サーバーの issuer、scope は tickets:read）
+[agent-platform] WIP: WAG に署名した: typ oauth-wag+jwt、iss https://localhost:4101、sub agent/1b83c14a...、aud https://localhost:4102、scope tickets:read、jti 36f2d6fc...、45 秒後に切れる
+[agent-platform] Agent「Ticket triage」: WAG を jwt-bearer グラントでトークンエンドポイントに出す（resource は https://localhost:4103/mcp）。client_id もクライアント認証も送らない
+[as] POST /token（Agent「Ticket triage」から）
+[as]   WAG を受け取った（署名はまだ確かめていない）: typ oauth-wag+jwt、iss https://localhost:4101、sub agent/1b83c14a...、aud https://localhost:4102、scope tickets:read、jti 36f2d6fc...、45 秒後に切れる
+[agent-platform] WIP: GET /jwks.json（認可サーバーから） → 200 JWK Set（鍵 1 個）
 [as]   → 400 invalid_grant（The platform must act: the assertion signature cannot be verified with the keys registered for its issuer）
+[agent-platform] Agent「Ticket triage」: トークンエンドポイントが 400 invalid_grant で断ったので、MCP サーバーは呼ばない
 [agent-platform] → ✔ 期待どおり: 400 invalid_grant（The platform must act: the assertion signature cannot be verified with the keys registered for its issuer）
+[agent-platform] 動きの記録: http://localhost:4000/app1-wrong-key.html（npm run trace で起動したサーバー）
+[agent-platform]   ファイル: file:///…/wag-draft-2-app/traces/app1-wrong-key.html
 ```
 
-見出しと結果の行だけを抜き出すと、次のとおりです。
+`npm run app1 all` の出力から、見出しと結果の行だけを抜き出すと、次のとおりです。
 
 ```text
-== 確かめること 1: 正常 ==
-→ ✔ 期待どおり: 200。応答のキーは access_token, token_type, expires_in, scope。aud は ["https://localhost:4103/mcp"]。RS の whoami は {"sub":"acme-platform:agent/61dbada4...","scope":"tickets:read"}
-== 確かめること 2: 未登録の iss ==
+== ケース 1/10: 正常 ==
+→ ✔ 期待どおり: 200。応答のキーは access_token, token_type, expires_in, scope。aud は ["https://localhost:4103/mcp"]。MCP サーバーの whoami は {"sub":"acme-platform:agent/31a62cb4...","scope":"tickets:read"}
+== ケース 2/10: 未登録の iss ==
 → ✔ 期待どおり: 400 invalid_grant（An administrator of the authorization server must act: no Workload Identity Provider registration matches the assertion）
-== 確かめること 3: 署名の不一致 ==
+== ケース 3/10: 署名の不一致 ==
 → ✔ 期待どおり: 400 invalid_grant（The platform must act: the assertion signature cannot be verified with the keys registered for its issuer）
-== 確かめること 4: typ 違い ==
+== ケース 4/10: typ 違い ==
 → ✔ 期待どおり: 400 invalid_grant（The platform must act: the assertion typ must be oauth-wag+jwt）
-== 確かめること 5: aud 違い ==
+== ケース 5/10: aud 違い ==
 → ✔ 期待どおり: 400 invalid_grant（The platform must act: the assertion aud must be the issuer identifier of this authorization server, as a single value）
-== 確かめること 6: 期限切れ ==
+== ケース 6/10: 期限切れ ==
 → ✔ 期待どおり: 400 invalid_grant（The platform must act: the assertion has expired）
-== 確かめること 7: jti の再利用 ==
+== ケース 7/10: jti の再利用 ==
 → ✔ 期待どおり: 1 回目は 200、2 回目は 400 invalid_grant（The platform must act: the assertion jti has already been used）
-== 確かめること 8: 許可していない resource ==
+== ケース 8/10: 許可していない resource ==
 → ✔ 期待どおり: 400 invalid_target（An administrator of the authorization server must act: the agent holds no permission for the requested resource）
-== 確かめること 9: （追加）許可していない scope ==
+== ケース 9/10: （追加）許可していない scope ==
 → ✔ 期待どおり: 400 invalid_scope（An administrator of the authorization server must act: the agent holds no permission for the requested scope: tickets:write）
-== 確かめること 10: （追加）client_id に意味を持たせない ==
-→ ✔ 期待どおり: client_id=some-client を付けても 200。アクセストークンの client_id は acme-platform:agent/61dbada4...
+== ケース 10/10: （追加）client_id に意味を持たせない ==
+→ ✔ 期待どおり: client_id=some-client を付けても 200。アクセストークンの client_id は acme-platform:agent/bc522227...
 ```
 
 最後に、結果をまとめて表示します。
 
 ```text
-== 確かめることの結果 ==
+== 結果 ==
 ✔ 正常
 ✔ 未登録の iss
 ✔ 署名の不一致
@@ -178,7 +209,7 @@ WAG の中身は次のとおりです。
 ✔ （追加）許可していない scope
 ✔ （追加）client_id に意味を持たせない
 
-10/10 件が期待どおり
+10/10 件が期待どおり。動きの記録の一覧は http://localhost:4000/
 ```
 
 `error_description` は、誰が対処すべきか（認可サーバーの管理者か、プラットフォームか）で始まります（§7）。
@@ -187,11 +218,12 @@ WAG の中身は次のとおりです。
 
 | ファイル | 中身 |
 |---|---|
-| [`agent-platform/src/index.ts`](./agent-platform/src/index.ts) | WIP を起動し、ランチャーで Agent を作って流れを動かし、「確かめること」を実行する |
+| [`agent-platform/src/index.ts`](./agent-platform/src/index.ts) | 引数で選んだケースの設定で WIP を起動し、ランチャーで Agent を作って流れを動かす |
 | [`agent-platform/src/launcher.ts`](./agent-platform/src/launcher.ts) | ランチャー |
 | [`agent-platform/src/wip.ts`](./agent-platform/src/wip.ts) | WAG の発行関数と、WIP の openid-configuration、JWK Set |
 | [`agent-platform/src/agent.ts`](./agent-platform/src/agent.ts) | Agent のランタイム（メタデータの取得、WAG の交換、MCP のツールの呼び出し） |
-| [`agent-platform/src/checks.ts`](./agent-platform/src/checks.ts) | 確かめること |
+| [`agent-platform/src/cases.ts`](./agent-platform/src/cases.ts) | ケース（ふつうの設定と、ケースごとに変える設定、期待） |
+| [`agent-platform/src/report.ts`](./agent-platform/src/report.ts) | 引数でケースを選んで動かし、結果と動きの記録を出す |
 | [`authorization-server/src/index.ts`](./authorization-server/src/index.ts) | 認可サーバーの起動と、WIP の登録 |
 | [`authorization-server/src/replay.ts`](./authorization-server/src/replay.ts) | 使った `jti` を覚え、同じ WAG の再提示を拒否する |
 | `authorization-server/src/oidc-provider/` | CLI の生成コード（[変えたところ](../../README.md#生成コードに入れた変更)） |

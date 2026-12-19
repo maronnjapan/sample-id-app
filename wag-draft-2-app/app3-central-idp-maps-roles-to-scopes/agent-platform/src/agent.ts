@@ -7,6 +7,9 @@
  * - 確認した認可サーバーの情報（AuthorizationServerCache）を、同じ Agent の WagMcpClient の間で使い回す。
  *   Y も X と同じ中央 IdP を案内するので、Y では認可サーバーのメタデータを取り直さない。
  * - 403（insufficient_scope）を記録する。scope は認可サーバーの方針で決まるので、作り直しても増えない。再試行はしない。
+ *
+ * WagMcpClientOptions の wagScope、requestScope、wagToReuse、borrowedToken と sendBatch は、
+ * 誤った動きの Agent を、中央 IdP や MCP サーバーが拒否するケース（cases.ts）を動かすためだけにある。
  */
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -74,7 +77,7 @@ export async function fetchAuthorizationServerMetadata(
   throw new Error(`No authorization server metadata was found for ${issuer}`);
 }
 
-/** Agent に起きたこと。「確かめること」に使う。 */
+/** Agent に起きたこと。ケースの結果を確かめるのに使う（cases.ts）。 */
 export type AgentEvent =
   | { type: 'unauthorized'; challenge: Record<string, string> }
   | {
@@ -87,6 +90,7 @@ export type AgentEvent =
     }
   | { type: 'reused'; resourceMetadata: string; authorizationServer: string }
   | { type: 'renewed'; reason: 'after-401' | 'before-expiry'; jti: string; expiresIn: number; scope?: string }
+  | { type: 'refused'; response: TokenResponse }
   | { type: 'retried'; status: number }
   | { type: 'forbidden'; challenge: Record<string, string> };
 
@@ -108,6 +112,20 @@ export interface WagMcpClientOptions {
   renewBeforeExpirySeconds: number;
   /** 確認した認可サーバーの情報。同じ Agent のほかの WagMcpClient と共有する */
   authorizationServers: AuthorizationServerCache;
+  /** WAG で主張する scope。省略すると、401 の scope か、保護リソースメタデータの scopes_supported から選ぶ */
+  wagScope?: string;
+  /** トークンリクエストの scope。省略すると送らない（中央 IdP は、WAG の scope から決める） */
+  requestScope?: string;
+  /** ほかの MCP サーバーのために作った WAG。最初の交換に、発行関数を呼ばずにこれを出す */
+  wagToReuse?: string;
+  /** ほかの MCP サーバー向けのアクセストークン。最初から、これを付けて送る */
+  borrowedToken?: { value: string; expiresAt: number };
+}
+
+/** ツールの呼び出し。 */
+export interface ToolCall {
+  name: string;
+  arguments?: Record<string, unknown>;
 }
 
 /** WAG でアクセストークンを取り、MCP サーバーのツールを呼ぶクライアント。 */
@@ -117,6 +135,10 @@ export class WagMcpClient {
   /** WAG で主張するスコープ。保護リソースメタデータの scopes_supported から選ぶ */
   private scope?: string;
   private token?: { value: string; expiresAt: number };
+  /** 最後に出した WAG */
+  private wag?: string;
+  /** まだ使っていない、ほかの MCP サーバーのために作った WAG */
+  private wagToReuse?: string;
   private client?: Client;
   /** この Agent として記録する（メモと、送るリクエスト） */
   private readonly actor: Actor;
@@ -126,31 +148,71 @@ export class WagMcpClient {
     private readonly options: WagMcpClientOptions,
   ) {
     this.actor = tracer.as(agentParty(agent));
+    this.token = options.borrowedToken;
+    this.wagToReuse = options.wagToReuse;
   }
 
-  /** いま持っているアクセストークンの期限（UNIX 時刻のミリ秒）。 */
-  get tokenExpiresAt(): number | undefined {
-    return this.token?.expiresAt;
+  /** いま持っているアクセストークン。期限は UNIX 時刻のミリ秒。 */
+  get accessToken(): { value: string; expiresAt: number } | undefined {
+    return this.token;
+  }
+
+  /** 最後に出した WAG。 */
+  get lastWag(): string | undefined {
+    return this.wag;
   }
 
   /** ツールを呼び、結果（JSON）を返す。初めて呼ぶときに MCP サーバーにつなぐ。 */
   async callTool(name: string, args?: Record<string, unknown>): Promise<any> {
-    if (this.client === undefined) {
-      this.actor.note(`MCP サーバー ${this.options.resource} につなぐ（initialize）。この MCP サーバー向けのアクセストークンは、まだ持っていない`);
-      const client = new Client({ name: 'wag-agent', version: '1.0.0' });
-      await client.connect(new StreamableHTTPClientTransport(new URL(this.options.resource), { fetch: this.fetchWithToken }));
-      this.client = client;
-    }
-    this.actor.note(`ツール ${name} を呼ぶ${args === undefined ? '' : `（引数 ${JSON.stringify(args)}）`}`);
     try {
-      const result = await this.client.callTool({ name, arguments: args });
+      await this.connect();
+      this.actor.note(`ツール ${name} を呼ぶ${args === undefined ? '' : `（引数 ${JSON.stringify(args)}）`}`);
+      const result = await this.client!.callTool({ name, arguments: args });
       const value = JSON.parse((result.content as { text: string }[])[0].text);
       this.actor.note(`ツール ${name} の結果: ${JSON.stringify(value)}`);
       return value;
     } catch (error) {
-      this.actor.note(`ツール ${name} を呼べなかった: ${error instanceof Error ? error.message : String(error)}`);
+      this.actor.note(`ツール ${name} を呼べなかった`);
       throw error;
     }
+  }
+
+  /**
+   * ツールの呼び出しを配列（JSON-RPC の batch）に入れて、MCP の SDK を通さずに送る。応答のステータスと WWW-Authenticate を返す。
+   * MCP の SDK は batch を送らないが、MCP サーバーが、配列の中の呼び出しにも scope の確認をするかを見るために使う。
+   */
+  async sendBatch(calls: ToolCall[]): Promise<{ status: number; challenge: string | null }> {
+    await this.connect();
+    this.actor.note(`${calls.map((call) => call.name).join('、')} の tools/call を配列（JSON-RPC の batch）に入れて、MCP の SDK を通さずに送る`);
+    const response = await this.fetchWithToken(this.options.resource, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+      body: JSON.stringify(
+        calls.map((call, index) => ({
+          jsonrpc: '2.0',
+          id: index + 1,
+          method: 'tools/call',
+          params: { name: call.name, arguments: call.arguments ?? {} },
+        })),
+      ),
+    });
+    return { status: response.status, challenge: response.headers.get('www-authenticate') };
+  }
+
+  /** まだつないでいなければ、MCP サーバーにつなぐ（initialize）。 */
+  private async connect(): Promise<void> {
+    if (this.client !== undefined) return;
+    const aud = this.token === undefined ? undefined : peekJwt(this.token.value)?.claims.aud;
+    this.actor.note(
+      `MCP サーバー ${this.options.resource} につなぐ（initialize）。${
+        this.token === undefined
+          ? 'この MCP サーバー向けのアクセストークンは、まだ持っていない'
+          : `アクセストークンは、ほかの MCP サーバー向けのもの（aud ${aud}）を、そのまま付ける`
+      }`,
+    );
+    const client = new Client({ name: 'wag-agent', version: '1.0.0' });
+    await client.connect(new StreamableHTTPClientTransport(new URL(this.options.resource), { fetch: this.fetchWithToken }));
+    this.client = client;
   }
 
   async close(): Promise<void> {
@@ -222,11 +284,17 @@ export class WagMcpClient {
     if (issuer === undefined || !this.options.trustedAuthorizationServers.includes(issuer)) {
       throw new Error(`The platform does not trust the authorization server ${issuer}`);
     }
-    // WAG で主張するスコープは、401 の scope、なければ保護リソースメタデータの scopes_supported から選ぶ。
+    // WAG で主張するスコープは、401 の scope、なければ保護リソースメタデータの scopes_supported から選ぶ（設定した値があれば、それにする）。
     // 認可サーバーは、このうち許可した分だけを発行する（draft-02 §5.1）。
-    this.scope = challenge.scope ?? prm.scopes_supported?.join(' ');
+    this.scope = this.options.wagScope ?? challenge.scope ?? prm.scopes_supported?.join(' ');
+    const from =
+      this.options.wagScope !== undefined
+        ? '設定した値'
+        : challenge.scope === undefined
+          ? '保護リソースメタデータの scopes_supported から'
+          : '401 の scope から';
     this.actor.note(
-      `保護リソースメタデータの resource は呼んだ MCP サーバーと同じ。案内された認可サーバー ${issuer} は、ランチャーに設定したものなので信頼してよい。WAG で主張する scope は ${this.scope}（${challenge.scope === undefined ? '保護リソースメタデータの scopes_supported から' : '401 の scope から'}）`,
+      `保護リソースメタデータの resource は呼んだ MCP サーバーと同じ。案内された認可サーバー ${issuer} は、ランチャーに設定したものなので信頼してよい。WAG で主張する scope は ${this.scope}（${from}）`,
     );
 
     // 同じ Agent が、ほかの MCP サーバーのために確認した認可サーバーなら、その情報を使う。
@@ -265,22 +333,35 @@ export class WagMcpClient {
     });
   }
 
-  /** 発行関数で WAG を作り、アクセストークンに引き換える。 */
+  /** 発行関数で WAG を作り、アクセストークンに引き換える。断られたら、例外を投げる。 */
   private async renew(reason: 'after-401' | 'before-expiry'): Promise<void> {
     const authorizationServer = this.authorizationServer;
     if (authorizationServer === undefined) throw new Error('No authorization server has been discovered yet');
-    // aud を、見つけた認可サーバーの issuer にした WAG を作る。
     const why = reason === 'before-expiry' ? 'アクセストークンの期限が近いので' : '401 を受けたので';
-    this.actor.note(`${why}、発行関数で新しい WAG を作る（aud は ${authorizationServer.issuer}、scope は ${this.scope}）`);
-    const wag = await this.agent.issueWag({ audience: authorizationServer.issuer, scope: this.scope });
+    let wag: string;
+    if (this.wagToReuse !== undefined) {
+      wag = this.wagToReuse;
+      this.wagToReuse = undefined;
+      this.actor.note(`${why}、発行関数を呼ばず、ほかの MCP サーバーのために作った WAG を、もう一度出す`);
+    } else {
+      // aud を、見つけた認可サーバーの issuer にした WAG を作る。
+      this.actor.note(`${why}、発行関数で新しい WAG を作る（aud は ${authorizationServer.issuer}、scope は ${this.scope}）`);
+      wag = await this.agent.issueWag({ audience: authorizationServer.issuer, scope: this.scope });
+    }
+    this.wag = wag;
     // resource にリソースサーバーを指定して交換する。
-    this.actor.note(`WAG を jwt-bearer グラントでトークンエンドポイントに出す（resource は ${this.options.resource}）`);
+    const scope = this.options.requestScope;
+    this.actor.note(
+      `WAG を jwt-bearer グラントでトークンエンドポイントに出す（resource は ${this.options.resource}${scope === undefined ? '' : `、scope は ${scope}`}）`,
+    );
     const response = await exchangeWag(
       authorizationServer.tokenEndpoint,
-      { assertion: wag, resource: this.options.resource },
+      { assertion: wag, resource: this.options.resource, scope },
       this.actor.fetch,
     );
     if (response.status !== 200) {
+      this.actor.note(`トークンエンドポイントが ${response.status} ${response.body.error ?? ''} で断ったので、アクセストークンを取れない`);
+      this.record({ type: 'refused', response });
       throw new Error(`token endpoint answered ${response.status}: ${JSON.stringify(response.body)}`);
     }
     this.token = {
@@ -301,7 +382,7 @@ export class WagMcpClient {
     });
   }
 
-  /** 「確かめること」のために、起きたことを覚える。 */
+  /** ケースの結果を確かめるために、起きたことを覚える。 */
   private record(event: AgentEvent): void {
     this.events.push(event);
   }

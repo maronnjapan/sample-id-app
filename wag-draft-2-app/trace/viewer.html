@@ -7,7 +7,7 @@
 <!--
   動きの記録を、シーケンス図で一歩ずつ見るためのページ。
   trace/src/viewer.ts が、各プロセスの記録をこのファイルの trace-data に埋め込んで、traces/<アプリ>.html に書き出す。
-  図には、ロールの間のリクエストと応答（と、同じプロセスの中の関数の呼び出し）だけを描く。
+  1 回動かした分（一つのケース）の、実際に通った経路だけを描く。図には、ロールの間のリクエストと応答（と、同じプロセスの中の関数の呼び出し）を並べ、最後に結果を置く。
   右の欄には、選んだ一歩の短い説明と、実際の値（URL、ヘッダー、本文、JWT の中身）を出す。
   ほかのファイルもネットワークも使わない。記録の文字列は、すべて textContent で入れる（HTML として解釈しない）。
 -->
@@ -27,7 +27,6 @@
     --line-response: #6e7781;
     --line-error: #cf222e;
     --line-call: #8250df;
-    --chapter-bg: #eef1f4;
     --ok: #1a7f37;
     --ng: #cf222e;
   }
@@ -46,7 +45,6 @@
       --line-response: #8d96a0;
       --line-error: #f85149;
       --line-call: #ab7df8;
-      --chapter-bg: #161b22;
       --ok: #3fb950;
       --ng: #f85149;
     }
@@ -56,6 +54,7 @@
   body {
     display: grid;
     grid-template-rows: auto minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
     font: 13px/1.6 system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", Meiryo, sans-serif;
     color: var(--text);
     background: var(--bg);
@@ -68,9 +67,15 @@
     display: flex; align-items: center; gap: 8px 14px;
     padding: 8px 14px; border-bottom: 1px solid var(--border); background: var(--pane);
   }
-  header h1 { flex: 1; min-width: 0; margin: 0; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  header .heading { flex: 1; min-width: 0; }
+  header h1 { margin: 0; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* ケースの設定と期待。長ければ 2 行まで折り返し、残りは省く（全文は title で見られる） */
+  #case {
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+    margin: 2px 0 0; color: var(--muted); font-size: 12px;
+  }
+  #case b { margin-right: 6px; color: var(--text); font-weight: 600; }
   header nav { display: flex; align-items: center; gap: 6px; }
-  header select { max-width: 24em; padding: 3px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); }
   header button { width: 34px; padding: 3px 0; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); cursor: pointer; }
   header button:hover { border-color: var(--line); }
   #position { min-width: 5.5em; text-align: center; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -119,18 +124,12 @@
   .error .label { color: var(--line-error); font-weight: 600; }
   .call .label, .return .label { color: var(--line-call); }
 
-  .row.chapter {
-    height: 32px; margin-top: 12px; padding: 6px 12px;
-    background: var(--chapter-bg); border-top: 1px solid var(--border); border-bottom: 1px solid var(--border);
-    font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  }
-  .row.verdict { height: 30px; padding: 5px 12px; font-weight: 600; }
-  .verdict.ok, .result.ok { color: var(--ok); }
-  .verdict.ng, .result.ng { color: var(--ng); }
+  .row.verdict { height: 30px; margin-top: 8px; padding: 5px 12px; border-top: 1px solid var(--border); font-weight: 600; }
+  .verdict.ok { color: var(--ok); }
+  .verdict.ng { color: var(--ng); }
 
   /* 右の欄 */
   #details { overflow: auto; padding: 14px 18px 40px; border-left: 1px solid var(--border); }
-  .crumb { margin: 0 0 2px; color: var(--muted); font-size: 12px; }
   #details h2 { margin: 0 0 6px; font-size: 15px; }
   #details h2 small { margin-right: 6px; color: var(--muted); font-size: 12px; font-weight: 400; }
   .explain { margin: 0 0 14px; font-size: 14px; }
@@ -151,9 +150,11 @@
 </head>
 <body>
 <header>
-  <h1 id="title">動きの記録</h1>
+  <div class="heading">
+    <h1 id="title">動きの記録</h1>
+    <p id="case"></p>
+  </div>
   <nav>
-    <select id="chapter" title="区切りに移る（PageUp、PageDown）"></select>
     <button id="prev" title="前へ（←）">◀</button>
     <span id="position"></span>
     <button id="next" title="次へ（→）">▶</button>
@@ -233,7 +234,7 @@
   function shown(e) {
     if (e.kind === 'request') return !plumbing.has(e.id);
     if (e.kind === 'response') return !plumbing.has(e.request);
-    return e.kind === 'call' || e.kind === 'return' || e.kind === 'chapter' || e.kind === 'verdict';
+    return e.kind === 'call' || e.kind === 'return' || e.kind === 'verdict';
   }
   const steps = all.filter(shown);
   const responseOf = new Map(all.filter((e) => e.kind === 'response').map((e) => [e.request, e]));
@@ -269,19 +270,6 @@
   const laneX = (id) => (((laneById.get(id)?.index ?? 0) + 0.5) / Math.max(lanes.length, 1)) * 100;
   const nameOf = (party) => party.name || laneById.get(party.lane)?.name || party.lane;
 
-  // ---------- 区切り ----------
-  const chapters = [];
-  steps.forEach((e, index) => {
-    if (e.kind === 'chapter') chapters.push({ title: e.title, lines: e.lines || [], start: index });
-    else if (chapters.length === 0) chapters.push({ title: 'はじめ', lines: [], start: index });
-    if (e.kind === 'verdict') chapters[chapters.length - 1].verdict = e;
-  });
-  const chapterAt = (index) => {
-    let found = 0;
-    chapters.forEach((chapter, k) => { if (chapter.start <= index) found = k; });
-    return found;
-  };
-
   // ---------- 短い説明 ----------
   function explainRequest(e) {
     if (intentOf.has(e.id)) return [intentOf.get(e.id)];
@@ -315,14 +303,21 @@
     // Bearer の 401 と 403 は、本文ではなく WWW-Authenticate の error で読む（本文の error は MCP の SDK が付ける）。
     const challenge = headerOf(e.headers, 'www-authenticate');
     const error = challenge ? paramOf(challenge, 'error') : json?.error;
+    const reason = (challenge ? paramOf(challenge, 'error_description') : json?.error_description) && `理由: ${challenge ? paramOf(challenge, 'error_description') : json.error_description}`;
     const basis = request && basisOf(request);
     const lines = (...list) => list.filter(Boolean);
     if (e.status === 401 && challenge && error === undefined) {
       return lines('アクセストークンがないので 401 で断り、保護リソースメタデータの場所（resource_metadata）を教えた');
     }
-    if (error === 'invalid_token') return lines('アクセストークンを受け付けず、401 で断った');
-    if (error === 'insufficient_scope') return lines('アクセストークンの scope が足りないので、403 で断った');
-    if (e.status >= 400) return lines(path === '/token' ? `WAG を受け付けず、${e.status}（${error}）で断った` : `${e.status}${error ? `（${error}）` : ''}で断った`, basis);
+    if (error === 'invalid_token') return lines('アクセストークンを受け付けず、401 で断った', reason);
+    if (error === 'insufficient_scope') return lines('アクセストークンの scope が足りないので、403 で断った', reason);
+    // 拒否の 2 行目は理由。中央 IdP が変換表やその Agent の個別設定で resource を断ったときは、どのロールを見たかのほうが分かりやすい。
+    if (e.status >= 400) {
+      return lines(
+        path === '/token' ? `WAG を受け付けず、${e.status}（${error}）で断った` : `${e.status}${error ? `（${error}）` : ''}で断った`,
+        error === 'invalid_target' && basis ? basis : reason,
+      );
+    }
     if (path === '/token') return lines(`WAG を確かめて、アクセストークンを発行した${json?.refresh_token ? '' : '（リフレッシュトークンは付けない）'}`, basis);
     if (path.endsWith('/jwks.json')) return lines('公開鍵（JWK Set）を返した');
     if (path.startsWith('/.well-known/oauth-protected-resource')) {
@@ -343,14 +338,12 @@
   function explainCall(e) {
     if (intentOf.has(e.id)) return [intentOf.get(e.id)];
     if (e.label === 'WAG の発行関数を呼ぶ') return [`${word(nameOf(e.to))}の発行関数を呼んで、WAG を作ってもらう`];
-    if (e.label.startsWith('確かめるための署名を頼む')) return [`書き換えたヘッダーとクレームに、${word(nameOf(e.to))}の鍵で署名してもらう`];
     return [e.label];
   }
 
   function explainReturn(e) {
     if (e.error !== undefined) return [`例外を投げた: ${e.error}`];
-    if (e.label === 'WAG') return [`${word(nameOf(e.from))}の鍵で署名した WAG を返した`];
-    if (e.label === '書き換えた WAG') return ['渡されたヘッダーとクレームに、そのまま署名して返した'];
+    if (e.label === 'WAG') return [`${word(nameOf(e.from))}が署名した WAG を返した`];
     return [`${e.label}を返した`];
   }
 
@@ -372,7 +365,6 @@
   }
 
   function renderRow(e) {
-    if (e.kind === 'chapter') return el('div', { class: 'row chapter', title: e.title }, e.title);
     if (e.kind === 'verdict') return el('div', { class: `row verdict ${e.ok ? 'ok' : 'ng'}` }, e.ok ? '✔ 期待どおり' : '✘ 期待と違う');
     return arrowRow(e);
   }
@@ -396,8 +388,6 @@
       return row;
     });
     $('diagram').replaceChildren(...lanes.map((lane) => el('div', { class: 'lifeline', style: { left: `${laneX(lane.id)}%` } })), ...rows);
-    $('chapter').replaceChildren(...chapters.map((chapter, k) => el('option', { value: k },
-      `${chapter.verdict ? (chapter.verdict.ok ? '✔ ' : '✘ ') : ''}${chapter.title}`)));
   }
 
   // ---------- 右の欄 ----------
@@ -496,13 +486,9 @@
           e.args !== undefined ? [el('div', { class: 'caption' }, '引数'), valueBlock(e.args, '引数', e)] : null];
       case 'return':
         return [heading('戻り値', between(e)), explain(explainReturn(e)), e.value !== undefined ? valueBlock(e.value, e.label, e) : null];
-      case 'chapter': {
-        const chapter = chapters[chapterAt(current)];
-        return [heading('区切り', e.title), explain(e.lines || []),
-          chapter.verdict ? el('p', { class: `result ${chapter.verdict.ok ? 'ok' : 'ng'}` }, `${chapter.verdict.ok ? '✔ 期待どおり' : '✘ 期待と違う'}: ${short(chapter.verdict.detail)}`) : null];
-      }
       case 'verdict':
-        return [heading('結果', e.ok ? '✔ 期待どおり' : '✘ 期待と違う'), explain([e.detail])];
+        return [heading('結果', e.ok ? '✔ 期待どおり' : '✘ 期待と違う'), explain([e.detail]),
+          data.case ? el('p', { class: 'caption' }, `期待: ${data.case.expect}`) : null];
       default:
         return [];
     }
@@ -516,31 +502,25 @@
     const e = steps[current];
     rows.forEach((row, k) => row.classList.toggle('current', k === current));
     rows[current].scrollIntoView({ block });
-    const chapterIndex = chapterAt(current);
-    const crumb = e.kind === 'chapter' ? null : el('p', { class: 'crumb' }, chapters[chapterIndex].title);
-    $('details').replaceChildren(crumb, ...details(e).flat(Infinity).filter(Boolean));
+    $('details').replaceChildren(...details(e).flat(Infinity).filter(Boolean));
     $('details').scrollTop = 0;
-    $('chapter').value = String(chapterIndex);
     $('position').textContent = `${current + 1} / ${steps.length}`;
     try { history.replaceState(null, '', `#${encodeURIComponent(e.id)}`); } catch { /* file: で使えないブラウザもある */ }
   }
-  function moveChapter(direction) {
-    const k = chapterAt(current);
-    if (direction > 0) return go(chapters[Math.min(k + 1, chapters.length - 1)].start, 'start');
-    go(current > chapters[k].start ? chapters[k].start : chapters[Math.max(k - 1, 0)].start, 'start');
-  }
 
   $('title').textContent = data.title;
-  document.title = `${data.title}（動きの記録）`;
+  if (data.case) {
+    $('case').replaceChildren(el('b', null, data.case.name), `設定: ${data.case.setting}。期待: ${data.case.expect}`);
+    $('case').title = `${data.case.name}\n設定: ${data.case.setting}\n期待: ${data.case.expect}`;
+  }
+  document.title = `${data.case ? `${data.case.name}｜` : ''}${data.title}（動きの記録）`;
   $('prev').addEventListener('click', (event) => { event.currentTarget.blur(); go(current - 1); });
   $('next').addEventListener('click', (event) => { event.currentTarget.blur(); go(current + 1); });
-  $('chapter').addEventListener('change', (event) => { const k = Number(event.currentTarget.value); event.currentTarget.blur(); go(chapters[k].start, 'start'); });
   document.addEventListener('keydown', (event) => {
-    if (event.metaKey || event.ctrlKey || event.altKey || event.target instanceof HTMLSelectElement) return;
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
     const actions = {
       ArrowRight: () => go(current + 1), ArrowDown: () => go(current + 1),
       ArrowLeft: () => go(current - 1), ArrowUp: () => go(current - 1),
-      PageDown: () => moveChapter(1), PageUp: () => moveChapter(-1),
       Home: () => go(0, 'start'), End: () => go(steps.length - 1),
     };
     const action = actions[event.key];

@@ -67,101 +67,119 @@ sequenceDiagram
 npm run app2
 ```
 
-WAG の期限切れを確かめるために 70 秒あまり待つので、終わるまでに 1 分半ほどかかります。
-すべて期待どおりなら `4/4 件が期待どおり` と表示し、終了コード 0 で終わります。
+認可サーバーと MCP サーバーを起動し、ポートが待ち受けを始めたら `agent-platform` を動かします。
+`agent-platform` は、ふつうの設定（ケース `normal`）で流れを一度動かし、期待どおりなら ✔ を表示してサーバーを止め、終了コード 0 で終わります。
+期待と違えば、終了コード 1 で終わります。
 その間、どのロールが何をしたかを端末に表示し、終わる前に `traces/app2.html` にまとめます。
-ブラウザで開くか、`npm run trace` で起動するサーバー（`http://localhost:4000/app2.html`）から、リクエストと応答をシーケンス図で一歩ずつ見られます（[動きを見る](../../README.md#動きを見る)）。
+ブラウザで開くか、`npm run trace` で起動するサーバー（`http://localhost:4000/app2.html`）から、その回に通った経路を、シーケンス図で一歩ずつ見られます（[動きを見る](../../README.md#動きを見る)）。
 
-サーバーを起動したままにして、`agent-platform` だけを動かすこともできます。
+設定を変えて動かすときは、[ケース](#ケース)を引数で選びます。
+
+```bash
+npm run app2 token-expired
+```
+
+`all` を付けると、すべてのケースを一つずつ動かし、最後に結果をまとめて表示します。
+ケース `wag-expired` が 71 秒待つので、終わるまでに 1 分半ほどかかります。
+
+```bash
+npm run app2 all
+```
+
+サーバーを起動したままにして、`agent-platform` だけを何度も動かすこともできます。
+ケースは `npm start` の引数で選びます。
 
 ```bash
 npm run app2:servers
 ```
 
 ```bash
-cd app2-renew-token-with-new-wag/agent-platform && npm start
+cd app2-renew-token-with-new-wag/agent-platform && npm start token-expired
 ```
 
 ポートは 4201〜4203 を使います。
 
-## 確かめること
+## ケース
 
-| 確かめること | 作り方 | 結果 |
-|---|---|---|
-| 初回 | トークンを持たない Agent がツールを呼ぶ | 401（`error` なし、`resource_metadata` あり）→ その URL から認可サーバーを見つける → 交換 → 再試行で 200 |
-| アクセストークン切れ | 期限の前に作り直さない Agent で、期限の 1 秒後に呼ぶ | 401（`invalid_token`）→ 見つけ直さずに交換 → 再試行で 200 |
-| 期限前の作り直し | 残りが 2 秒を切ったら作り直す Agent で、期限の 1.5 秒前に呼ぶ | 呼ぶ前に作り直し、401 が出ない |
-| WAG 切れ | 作ってから 71 秒たった WAG を交換する | 400 `invalid_grant` |
+ケースは、ふつうの設定（`normal`）から、設定を変えた動かし方です。
+`npm run app2 <ケース>` で選び、その回に通った経路を `traces/app2-<ケース>.html`（`normal` は `traces/app2.html`）に書き出します。
+
+| ケース | 名前 | 変える設定 | 期待 |
+|---|---|---|---|
+| `normal` | 初回 | なし（引数を付けないときも、これを動かす）。Agent は、トークンを持たずにツールを呼ぶ | 401（`error` なし、`resource_metadata` あり）→ その URL から認可サーバーを見つける → 交換 → 再試行で 200 |
+| `token-expired` | アクセストークン切れ | Agent が、期限の前に作り直さない。アクセストークンが切れた 1 秒後に、もう一度ツールを呼ぶ | 2 回目は 401（`invalid_token`）→ 見つけ直さずに交換 → 再試行で 200 |
+| `renew-before-expiry` | 期限前の作り直し | アクセストークンの残りが 1.5 秒のときに、もう一度ツールを呼ぶ（Agent は、残りが 2 秒を切ったら作り直す） | 2 回目は、呼ぶ前に作り直し、401 が出ない |
+| `wag-expired` | WAG 切れ | Agent が前もって作った WAG を、作ってから 71 秒後に、最初の交換に使う | 400 `invalid_grant` |
 
 WAG の有効期間は 10 秒ですが、認可サーバーは時刻のずれを 60 秒まで許すので、WAG が拒否されるのは `exp` から 60 秒を過ぎてから（`exp` の 61 秒後から）です。
-そのため「WAG 切れ」は、WAG を作ってから 10 + 60 + 1 = 71 秒待って交換します（待つ間に、ほかの 3 件を確かめます）。
+そのため `wag-expired` は、WAG を作ってから 10 + 60 + 1 = 71 秒待って交換します。
 
-確かめることは、1 件ずつ区切りの見出し、作り方、期待を表示してから実行し、最後に期待どおりだったかを表示します。
-「アクセストークン切れ」では、401 を受けた Agent が、認可サーバーを見つけ直さずに WAG を作り直し、交換して送り直すところが見えます。
+ケースは、見出し、変える設定、期待を表示してから動かし、最後に期待どおりだったかを表示します。
+`token-expired` では、401 を受けた Agent が、認可サーバーを見つけ直さずに WAG を作り直し、交換して送り直すところが見えます。
+次は、`npm run app2 token-expired` の出力のうち、2 回目にツールを呼ぶところからです。
 
 ```text
-[agent-platform] == 確かめること 2: アクセストークン切れ ==
-[agent-platform] 作り方: 期限の前に作り直さない Agent で、期限の 1 秒後に呼ぶ
-[agent-platform] 期待: 401（invalid_token）→ 見つけ直さずに交換 → 再試行で 200
-[agent-platform] 確かめること: アクセストークンの期限の 1 秒後まで、6.0 秒待つ
-[agent-platform] Agent「Lazy agent」: ツール whoami を呼ぶ
-[mcp] POST /mcp（tools/call whoami）（Agent「Lazy agent」から）
-[mcp]   アクセストークンを受け付けない: 期限切れ（exp は 2 秒前）。error="invalid_token" の 401 を返す
+[agent-platform] Agent「Ticket triage」: アクセストークンの期限の 1 秒後まで、6.0 秒待ってから、もう一度ツールを呼ぶ
+[agent-platform] Agent「Ticket triage」: ツール whoami を呼ぶ
+[mcp] POST /mcp（tools/call whoami）（Agent「Ticket triage」から）
+[mcp]   アクセストークンを受け付けない: 期限切れ（exp は 1 秒前）。error="invalid_token" の 401 を返す
 [mcp]   → 401 invalid_token（WWW-Authenticate: Bearer error="invalid_token", error_description="the access token has expired", resource_metadata="https://localhost:4203/.well-known/oauth-protected-resource/mcp"）
-[agent-platform] Agent「Lazy agent」: 401 を受けた（WWW-Authenticate: Bearer error="invalid_token", error_description="the access token has expired", resource_metadata="https://localhost:4203/.well-known/oauth-protected-resource/mcp"）
-[agent-platform] Agent「Lazy agent」: 認可サーバーは、前に確かめた https://localhost:4202 を使う（見つけ直さない）
-[agent-platform] Agent「Lazy agent」: 401 を受けたので、発行関数で新しい WAG を作る（aud は https://localhost:4202、scope は tickets:read）
-[agent-platform] WIP: WAG に署名した: typ oauth-wag+jwt、iss https://localhost:4201、sub agent/60ea8c79...、aud https://localhost:4202、scope tickets:read、jti 11d1ca8c...、9 秒後に切れる
-[agent-platform] Agent「Lazy agent」: WAG を jwt-bearer グラントでトークンエンドポイントに出す（resource は https://localhost:4203/mcp）
-[as] POST /token（Agent「Lazy agent」から）
-[as]   WAG を受け取った（署名はまだ確かめていない）: typ oauth-wag+jwt、iss https://localhost:4201、sub agent/60ea8c79...、aud https://localhost:4202、scope tickets:read、jti 11d1ca8c...、9 秒後に切れる
+[agent-platform] Agent「Ticket triage」: 401 を受けた（WWW-Authenticate: Bearer error="invalid_token", error_description="the access token has expired", resource_metadata="https://localhost:4203/.well-known/oauth-protected-resource/mcp"）
+[agent-platform] Agent「Ticket triage」: 認可サーバーは、前に確かめた https://localhost:4202 を使う（見つけ直さない）
+[agent-platform] Agent「Ticket triage」: 401 を受けたので、発行関数で新しい WAG を作る（aud は https://localhost:4202、scope は tickets:read）
+[agent-platform] WIP: WAG に署名した: typ oauth-wag+jwt、iss https://localhost:4201、sub agent/ea21201e...、aud https://localhost:4202、scope tickets:read、jti 2ae91d20...、10 秒後に切れる
+[agent-platform] Agent「Ticket triage」: WAG を jwt-bearer グラントでトークンエンドポイントに出す（resource は https://localhost:4203/mcp）
+[as] POST /token（Agent「Ticket triage」から）
+[as]   WAG を受け取った（署名はまだ確かめていない）: typ oauth-wag+jwt、iss https://localhost:4201、sub agent/ea21201e...、aud https://localhost:4202、scope tickets:read、jti 2ae91d20...、10 秒後に切れる
 [as]   WAG は登録 acme-platform に一致し、その登録の鍵で署名を確かめた。typ、aud、期限などのクレームも合っている
-[as]   jti 11d1ca8c... を使用済みとして覚えた
+[as]   jti 2ae91d20... を使用済みとして覚えた
 [as]   登録 acme-platform の方針: この WIP の Agent には、どれにも scope tickets:read と resource https://localhost:4203/mcp を許可する
-[as]   アクセストークンを発行した: sub acme-platform:agent/60ea8c79...、aud https://localhost:4203/mcp、scope tickets:read、4 秒後に切れる
+[as]   アクセストークンを発行した: sub acme-platform:agent/ea21201e...、aud https://localhost:4203/mcp、scope tickets:read、5 秒後に切れる
 [as]   → 200 access_token
-[agent-platform] Agent「Lazy agent」: アクセストークンを受け取った: expires_in 5 秒、aud https://localhost:4203/mcp、scope tickets:read、refresh_token はない
-[agent-platform] Agent「Lazy agent」: 同じリクエストを、新しいアクセストークンで 1 回だけ送り直す
-[mcp] POST /mcp（tools/call whoami）（Agent「Lazy agent」から）
-[mcp]   アクセストークンを確かめた（署名、iss、aud、期限、typ）: sub acme-platform:agent/60ea8c79...、scope tickets:read
+[agent-platform] Agent「Ticket triage」: アクセストークンを受け取った: expires_in 5 秒、aud https://localhost:4203/mcp、scope tickets:read、refresh_token はない
+[agent-platform] Agent「Ticket triage」: 同じリクエストを、新しいアクセストークンで 1 回だけ送り直す
+[mcp] POST /mcp（tools/call whoami）（Agent「Ticket triage」から）
+[mcp]   アクセストークンを確かめた（署名、iss、aud、期限、typ）: sub acme-platform:agent/ea21201e...、scope tickets:read
 [mcp]   → 200 tools/call whoami の結果
-[agent-platform] Agent「Lazy agent」: 送り直した結果: 200
-[agent-platform] Agent「Lazy agent」: ツール whoami の結果: {"sub":"acme-platform:agent/60ea8c79...","scope":"tickets:read","exp":1797651851}
+[agent-platform] Agent「Ticket triage」: 送り直した結果: 200
+[agent-platform] Agent「Ticket triage」: ツール whoami の結果: {"sub":"acme-platform:agent/ea21201e...","scope":"tickets:read","exp":1797670772}
+[agent-platform] Agent「Ticket triage」: MCP サーバーとの接続を閉じた
 [agent-platform] → ✔ 期待どおり: 期限の 1 秒後に呼んだ: 401（invalid_token） → WAG を作って交換 → 再試行 200
 ```
 
-見出しと結果の行だけを抜き出すと、次のとおりです。
+`npm run app2 all` の出力から、見出しと結果の行だけを抜き出すと、次のとおりです。
 
 ```text
-== 確かめること 1: 初回 ==
+== ケース 1/4: 初回 ==
 → ✔ 期待どおり: 401（error なし） → AS を発見（https://localhost:4202） → WAG を作って交換 → 再試行 200
-== 確かめること 2: アクセストークン切れ ==
+== ケース 2/4: アクセストークン切れ ==
 → ✔ 期待どおり: 期限の 1 秒後に呼んだ: 401（invalid_token） → WAG を作って交換 → 再試行 200
-== 確かめること 3: 期限前の作り直し ==
+== ケース 3/4: 期限前の作り直し ==
 → ✔ 期待どおり: 残りが 2 秒を切ってから呼んだ: 期限前に WAG を作って交換（401 なし）
-== 確かめること 4: WAG 切れ ==
+== ケース 4/4: WAG 切れ ==
 → ✔ 期待どおり: 作ってから 71 秒後に交換した: 400 invalid_grant（The platform must act: the assertion has expired）
 ```
 
 最後に、結果をまとめて表示します。
 
 ```text
-== 確かめることの結果 ==
+== 結果 ==
 ✔ 初回
 ✔ アクセストークン切れ
 ✔ 期限前の作り直し
 ✔ WAG 切れ
 
-4/4 件が期待どおり
+4/4 件が期待どおり。動きの記録の一覧は http://localhost:4000/
 ```
 
 ## ファイル
 
 | ファイル | 中身 |
 |---|---|
-| [`agent-platform/src/index.ts`](./agent-platform/src/index.ts) | WIP を起動し、Agent を作って流れを動かし、「確かめること」を実行する |
+| [`agent-platform/src/index.ts`](./agent-platform/src/index.ts) | 引数で選んだケースの設定で WIP を起動し、Agent を作って流れを動かす |
 | [`agent-platform/src/agent.ts`](./agent-platform/src/agent.ts) | Agent のランタイム（401 からの認可サーバーの発見、WAG の作り直し、再試行） |
-| [`agent-platform/src/checks.ts`](./agent-platform/src/checks.ts) | 確かめること |
+| [`agent-platform/src/cases.ts`](./agent-platform/src/cases.ts) | ケース（ふつうの設定と、ケースごとに変える設定、期待） |
+| [`agent-platform/src/report.ts`](./agent-platform/src/report.ts) | 引数でケースを選んで動かし、結果と動きの記録を出す |
 | [`authorization-server/src/index.ts`](./authorization-server/src/index.ts) | 認可サーバーの起動と、WIP の登録 |
 | `authorization-server/src/oidc-provider/` | CLI の生成コード（[変えたところ](../../README.md#生成コードに入れた変更)） |
 | [`mcp-server/src/index.ts`](./mcp-server/src/index.ts) | MCP サーバーと保護リソースメタデータ |

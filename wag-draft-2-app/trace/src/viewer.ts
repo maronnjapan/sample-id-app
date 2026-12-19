@@ -18,10 +18,23 @@ export interface Lane {
   detail?: string;
 }
 
+/** 動かしたケース。図の上に出す。 */
+export interface ViewerCase {
+  /** npm run app1 <id> の id */
+  id: string;
+  /** アプリのケースの中での順番。一覧はこの順に並べる */
+  order: number;
+  name: string;
+  /** 正常の動かし方から変えた設定 */
+  setting: string;
+  /** 期待する結果 */
+  expect: string;
+}
+
 /** HTML に埋め込む記録。viewer.html が読む。 */
 export interface ViewerData {
   title: string;
-  description: string;
+  case?: ViewerCase;
   lanes: Lane[];
   since: number;
   generatedAt: string;
@@ -45,7 +58,8 @@ export function writeViewer(options: {
   /** 今回の分の始まり（単調増加の時計、ミリ秒） */
   since: number;
   title: string;
-  description?: string;
+  /** 動かしたケース */
+  case?: ViewerCase;
   lanes: Lane[];
 }): { file: string; server: string } {
   const events: TraceEvent[] = [];
@@ -69,7 +83,7 @@ export function writeViewer(options: {
 
   const data: ViewerData = {
     title: options.title,
-    description: options.description ?? '',
+    ...(options.case === undefined ? {} : { case: options.case }),
     lanes: options.lanes,
     since: options.since,
     generatedAt: new Date().toISOString(),

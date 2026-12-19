@@ -1,7 +1,8 @@
 /**
  * 動きの記録を、ブラウザで見るためのサーバー（npm run trace）。
  *
- * npm run app1 などが書き出した traces/<アプリ>.html を、http://localhost:4000/<アプリ>.html で見せる。/ は記録の一覧である。
+ * npm run app1 などが書き出した traces/<アプリ>.html（ケースを指定したときは traces/<アプリ>-<ケース>.html）を、
+ * http://localhost:4000/<ファイル名> で見せる。/ は記録の一覧で、アプリごとに、動かしたケースを並べる。
  * 開くたびに traces/ を読み直すので、アプリを動かし直したら、ブラウザで再読み込みすると最新の回が見られる。
  * ブラウザから開くので、証明書を信頼させなくてよい HTTP で待ち受ける。
  */
@@ -32,17 +33,28 @@ app.use(async (c, next) => {
 });
 
 app.get('/', (c) => {
-  const items = files().map((file) => {
-    const data = readViewerData(read(file));
-    const verdicts = (data?.events ?? []).flatMap((event) => (event.kind === 'verdict' ? [event.ok] : []));
-    const passed = verdicts.filter((ok) => ok).length;
-    const result =
-      verdicts.length === 0
-        ? ''
-        : html`<span class="${passed === verdicts.length ? 'ok' : 'ng'}">${passed === verdicts.length ? '✔' : '✘'} ${passed}/${verdicts.length} 件が期待どおり</span>・`;
-    const when = data === undefined ? '' : `${new Date(data.generatedAt).toLocaleString('ja-JP')} に記録`;
-    return html`<li><a href="/${file}">${data?.title ?? file}</a><div class="sub">${result}${when}</div></li>`;
-  });
+  // アプリ（ファイル名の先頭の app1 など）の順に、アプリの中はケースの順に並べる。
+  const appOf = (file: string) => file.split(/[-.]/)[0];
+  const runs = files()
+    .map((file) => ({ file, data: readViewerData(read(file)) }))
+    .sort((a, b) => appOf(a.file).localeCompare(appOf(b.file)) || (a.data?.case?.order ?? 0) - (b.data?.case?.order ?? 0));
+  const apps = new Map<string, typeof runs>();
+  for (const run of runs) {
+    const title = run.data?.title ?? run.file;
+    apps.set(title, [...(apps.get(title) ?? []), run]);
+  }
+  const sections = [...apps].map(
+    ([title, list]) => html`<h2>${title}</h2>
+<ul>${list.map(({ file, data }) => {
+      const verdict = data?.events.find((event) => event.kind === 'verdict');
+      const result =
+        verdict?.kind === 'verdict'
+          ? html`<span class="${verdict.ok ? 'ok' : 'ng'}">${verdict.ok ? '✔ 期待どおり' : '✘ 期待と違う'}</span>・`
+          : '';
+      const when = data === undefined ? '' : `${new Date(data.generatedAt).toLocaleString('ja-JP')} に記録`;
+      return html`<li><a href="/${file}">${data?.case?.name ?? file}</a> <span class="sub">${data?.case?.setting ?? ''}</span><div class="sub">${result}${when}</div></li>`;
+    })}</ul>`,
+  );
   return c.html(html`<!doctype html>
 <html lang="ja">
 <head>
@@ -53,8 +65,9 @@ app.get('/', (c) => {
   :root { color-scheme: light dark; font: 15px/1.7 system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans JP", sans-serif; }
   body { max-width: 720px; margin: 32px auto; padding: 0 20px; }
   h1 { margin: 0 0 12px; font-size: 18px; }
+  h2 { margin: 24px 0 4px; font-size: 15px; }
   ul { margin: 0; padding: 0; list-style: none; }
-  li { padding: 12px 0; border-top: 1px solid #8884; }
+  li { padding: 8px 0; border-top: 1px solid #8884; }
   a { font-weight: 600; }
   .sub { color: #888; font-size: 13px; }
   .ok { color: #2da44e; }
@@ -63,7 +76,7 @@ app.get('/', (c) => {
 </head>
 <body>
 <h1>動きの記録</h1>
-${items.length === 0 ? html`<p>まだ記録がない。<code>npm run app1</code> などを動かすと、ここに並ぶ。</p>` : html`<ul>${items}</ul>`}
+${sections.length === 0 ? html`<p>まだ記録がない。<code>npm run app1</code> などを動かすと、ここに並ぶ。</p>` : sections}
 <p class="sub">アプリを動かし直したら、再読み込みすると最新の回が見られる。</p>
 </body>
 </html>`);

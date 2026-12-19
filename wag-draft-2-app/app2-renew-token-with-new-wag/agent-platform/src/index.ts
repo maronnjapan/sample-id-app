@@ -4,76 +4,95 @@
  * このプロセスが Agent Platform である（WIP、ランチャー、Agent のランタイム）。
  * アプリ①との違いは Agent だけで、Agent は MCP サーバーの URL だけを知っていて、認可サーバーは 401 から見つける。
  * アクセストークンが切れたら、WAG を作り直して交換し、1 回だけ再試行する。
- * 終わる前に、各プロセスの動きの記録を、ブラウザで一歩ずつ見られる ../../traces/app2.html にまとめる。
+ * コマンドの引数で選んだケース（cases.ts）の設定で、流れを一度動かす。引数がなければ初回のケースを、all ならすべてのケースを順に動かす。
+ * ケースごとに、各プロセスの動きの記録を、ブラウザで一歩ずつ見られる ../../traces/app2.html（初回）か ../../traces/app2-<ケース>.html にまとめる。
  */
 import { readFileSync } from 'node:fs';
-import { createServer } from 'node:https';
+import { createServer, type Server } from 'node:https';
 import { serve } from '@hono/node-server';
-import { writeViewer } from '@wag-sample/trace';
-import { WagMcpClient, type WagMcpClientOptions } from './agent.js';
-import { runChecks } from './checks.js';
-import { createLauncher } from './launcher.js';
-import { printResults } from './report.js';
-import { LANES, tracer } from './trace.js';
+import { WagMcpClient } from './agent.js';
+import { CASES, DEFAULTS, type App2Case, type Outcome } from './cases.js';
+import { createLauncher, type LaunchedAgent } from './launcher.js';
+import { runCases } from './report.js';
+import { LANES, agentParty, tracer } from './trace.js';
 import { createWorkloadIdentityProvider } from './wip.js';
 
-const WIP_ISSUER = 'https://localhost:4201';
-/** ランチャーに設定する認可サーバー。Agent は、見つけた認可サーバーがこれかどうかを確かめる。 */
-const AUTHORIZATION_SERVER = { issuer: 'https://localhost:4202', tokenEndpoint: 'https://localhost:4202/token' };
-/** Agent が最初に知っている、MCP サーバーの URL。 */
-const RESOURCE = 'https://localhost:4203/mcp';
-/** WAG の有効期間（秒）。期限切れを短い時間で見られるよう、アプリ①より短くした。 */
-const WAG_LIFETIME_SECONDS = 10;
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // HTTPS の証明書（npm run certs が作る）。署名鍵より先に読み、証明書がなければここで止まる。
 const tls = { key: readFileSync('../../certs/localhost-key.pem'), cert: readFileSync('../../certs/localhost.pem') };
 
-const wip = await createWorkloadIdentityProvider({
-  issuer: WIP_ISSUER,
-  authorizationServers: [AUTHORIZATION_SERVER.issuer],
-  lifetimeSeconds: WAG_LIFETIME_SECONDS,
-  // 鍵はファイルに置き、次に動かしたときも同じ鍵を使う。npm run app2:servers で起動したままの認可サーバーが、キャッシュした鍵で検証できる。
-  keyFile: '../../certs/app2-wip-key.pem',
-  party: { lane: 'wip', name: 'WIP' },
-});
-const server = serve({
-  fetch: wip.routes.fetch,
-  port: Number(new URL(WIP_ISSUER).port),
-  createServer,
-  serverOptions: tls,
-});
-tracer.as({ lane: 'wip', name: 'WIP' }).note(`openid-configuration と JWK Set（${wip.jwksUri}）を公開した`);
+/** ケースを一つ動かす。ケースが変える設定のほかは、ふつうの設定（DEFAULTS）のまま動かす。 */
+async function run(c: App2Case): Promise<string> {
+  const party = { lane: 'wip', name: 'WIP' };
+  const wip = await createWorkloadIdentityProvider({ ...DEFAULTS.wip, party });
+  const server = serve({
+    fetch: wip.routes.fetch,
+    port: Number(new URL(wip.issuer).port),
+    createServer,
+    serverOptions: tls,
+  }) as Server;
+  tracer.as(party).note(`openid-configuration と JWK Set（${wip.jwksUri}）を公開した`);
+  try {
+    const agent = createLauncher(wip).launch({ nickname: DEFAULTS.nickname });
+    return c.verify(await work(agent, c));
+  } finally {
+    // 次のケースが同じポートで WIP を公開できるよう、つながったままの接続も切って閉じる。
+    await new Promise<void>((resolve) => {
+      server.close(() => resolve());
+      server.closeAllConnections();
+    });
+  }
+}
 
-const launcher = createLauncher(wip);
-const clientOptions: Omit<WagMcpClientOptions, 'renewBeforeExpirySeconds'> = {
-  resource: RESOURCE,
-  trustedAuthorizationServers: [AUTHORIZATION_SERVER.issuer],
-};
+/**
+ * Agent の仕事。Agent は MCP サーバーの URL だけを知っていて、ツール whoami を呼ぶ。
+ * ケースが決めていれば、アクセストークンの残りがその秒数になったときに、もう一度呼ぶ。
+ */
+async function work(agent: LaunchedAgent, c: App2Case): Promise<Outcome> {
+  const actor = tracer.as(agentParty(agent));
+  let preparedWag: string | undefined;
+  if (c.staleWagSeconds !== undefined) {
+    // 前もって WAG を作っておく。aud は、ランチャーに設定した認可サーバー。
+    const [audience] = DEFAULTS.agent.trustedAuthorizationServers;
+    actor.note(`前もって WAG を作っておく（aud は ${audience}）`);
+    preparedWag = await agent.issueWag({ audience });
+    actor.note(`作っておいた WAG を使うまで、${c.staleWagSeconds} 秒待つ`);
+    await sleep(c.staleWagSeconds * 1000);
+  }
 
-// 流れをひととおり動かす。Agent は MCP サーバーの URL だけを知っている。
-tracer.chapter(
-  '流れをひととおり動かす',
-  `Agent は MCP サーバーの URL（${RESOURCE}）だけを知っている。401 から認可サーバーを見つけ、WAG をアクセストークンに引き換えて、ツールを呼び直す`,
-);
-const agent = launcher.launch({ nickname: 'Ticket triage' });
-const client = new WagMcpClient(agent, { ...clientOptions, renewBeforeExpirySeconds: 2 });
-await client.callTool('whoami');
-await client.close();
+  const client = new WagMcpClient(agent, { ...DEFAULTS.agent, ...c.agent, preparedWag });
+  const outcome: Outcome = { first: [] };
+  /** ツールを呼ぶ。呼べなければ、その理由を覚えて、仕事をやめる */
+  const call = async () => {
+    try {
+      await client.callTool('whoami');
+    } catch (error) {
+      outcome.error = error instanceof Error ? error.message : String(error);
+    }
+  };
 
-tracer.chapter('確かめることの準備', '「WAG 切れ」に使う WAG を先に作り、期限の前に作り直さない Agent を用意する');
-const ok = printResults(
-  await runChecks({ launcher, client: clientOptions, authorizationServer: AUTHORIZATION_SERVER, wagLifetimeSeconds: WAG_LIFETIME_SECONDS }),
-);
+  await call();
+  outcome.first = [...client.events];
+  if (outcome.error === undefined && c.callAgainAtRemainingSeconds !== undefined) {
+    const remaining = c.callAgainAtRemainingSeconds;
+    const wait = Math.max(0, (client.tokenExpiresAt ?? 0) - remaining * 1000 - Date.now());
+    const when = remaining < 0 ? `期限の ${-remaining} 秒後` : `残りが ${remaining} 秒になる`;
+    actor.note(`アクセストークンの${when}まで、${(wait / 1000).toFixed(1)} 秒待ってから、もう一度ツールを呼ぶ`);
+    await sleep(wait);
+    await call();
+    outcome.second = client.events.slice(outcome.first.length);
+  }
+  await client.close();
+  return outcome;
+}
 
-const viewer = writeViewer({
-  directory: '../../traces/app2',
-  output: '../../traces/app2.html',
-  since: tracer.startedAt,
+const ok = await runCases({
+  cases: CASES,
+  arg: process.argv[2],
+  app: 'app2',
   title: 'アプリ② アクセストークンが切れたら WAG を作り直す',
-  lanes: LANES,
+  lanes: () => LANES,
+  run,
 });
-console.log(
-  `\n動きの記録（ブラウザで開くと、シーケンス図で一歩ずつ見られる）\n  ファイル: ${viewer.file}\n  サーバー（npm run trace で起動したとき）: ${viewer.server}`,
-);
-server.close();
 process.exit(ok ? 0 : 1);

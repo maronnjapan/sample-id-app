@@ -20,7 +20,11 @@ export interface TokenResponse {
   body: Record<string, any>;
 }
 
-/** ランチャーが Agent に設定する値。 */
+/**
+ * ランチャーが Agent に設定する値。
+ *
+ * audience、clientId、reuseWag は、誤った動きの Agent を、認可サーバーが拒否するケース（cases.ts）を動かすためだけにある。
+ */
 export interface AgentConfig {
   /** 認可サーバーの issuer identifier（WAG の aud）。トークンエンドポイントは、そのメタデータから見つける */
   authorizationServer: { issuer: string };
@@ -28,6 +32,21 @@ export interface AgentConfig {
   resource: string;
   /** WAG で主張するスコープ */
   scope?: string;
+  /** WAG の aud。省略すると、認可サーバーの issuer（§5.1）。ほかの値にすると、別の認可サーバー宛ての WAG を出すことになる */
+  audience?: string;
+  /** トークンリクエストに付ける client_id。仕様は求めず（§5）、付けても意味を持たない */
+  clientId?: string;
+  /** 前の仕事で出した WAG を、もう一度出す（発行関数を呼ばない） */
+  reuseWag?: boolean;
+}
+
+/** Agent が一度の仕事でしたこと。 */
+export interface AgentRun {
+  authorizationServer: DiscoveredAuthorizationServer;
+  wag: string;
+  token: TokenResponse;
+  /** 呼んだツールの結果。アクセストークンを受け取れなければ、ツールは呼ばないので、ない */
+  tools?: { whoami: unknown; tickets: unknown };
 }
 
 /** メタデータから見つけた認可サーバー。 */
@@ -70,7 +89,7 @@ export async function fetchAuthorizationServerMetadata(
  *
  * メタデータの issuer が、取りに行った issuer と同じか（RFC 8414 §3.3）、
  * WAG のプロファイルと jwt-bearer のグラントタイプを載せているか（draft-02 §8）を確かめる。
- * `actor` は、取りに行く側（Agent か、確かめること）。
+ * `actor` は、取りに行く側（Agent）。
  */
 export async function discoverAuthorizationServer(issuer: string, actor: Actor): Promise<DiscoveredAuthorizationServer> {
   actor.note(`認可サーバー ${issuer} のメタデータを取りに行く`);
@@ -91,16 +110,17 @@ export async function discoverAuthorizationServer(issuer: string, actor: Actor):
 /**
  * 流れの 7：WAG を jwt-bearer グラントでトークンエンドポイントに出す（draft-02 §5）。
  *
- * クライアント認証も client_id も送らない。送るのは grant_type、assertion、resource（と scope）だけである。
+ * クライアント認証はしない。送るのは grant_type、assertion、resource（と scope）だけで、client_id は、設定したとき（AgentConfig）だけ付ける。
  */
 export async function exchangeWag(
   tokenEndpoint: string,
-  params: { assertion: string; resource?: string; scope?: string },
+  params: { assertion: string; resource?: string; scope?: string; clientId?: string },
   fetch: typeof globalThis.fetch,
 ): Promise<TokenResponse> {
   const form = new URLSearchParams({ grant_type: JWT_BEARER, assertion: params.assertion });
   if (params.resource !== undefined) form.set('resource', params.resource);
   if (params.scope !== undefined) form.set('scope', params.scope);
+  if (params.clientId !== undefined) form.set('client_id', params.clientId);
   const response = await fetch(tokenEndpoint, { method: 'POST', body: form });
   return { status: response.status, body: await response.json() };
 }
@@ -136,27 +156,48 @@ export async function callMcpTools(
   }
 }
 
-/** Agent の仕事を一度する。WAG を作り、アクセストークンに引き換え、MCP サーバーのツールを呼ぶ。 */
-export async function runAgent(agent: LaunchedAgent, config: AgentConfig) {
+/**
+ * Agent の仕事を一度する。WAG を作り、アクセストークンに引き換え、MCP サーバーのツールを呼ぶ。
+ *
+ * トークンエンドポイントが断ったら、そこで止まり、その応答を返す。
+ * `previous` は、同じ Agent の前の仕事。見つけた認可サーバーを使い回す。
+ */
+export async function runAgent(agent: LaunchedAgent, config: AgentConfig, previous?: AgentRun): Promise<AgentRun> {
   // この Agent として記録する（メモと、送るリクエスト）。
   const actor = tracer.as(agentParty(agent));
 
   // 流れの 5：認可サーバーのメタデータから、トークンエンドポイントを見つける。
-  const authorizationServer = await discoverAuthorizationServer(config.authorizationServer.issuer, actor);
+  let authorizationServer: DiscoveredAuthorizationServer;
+  if (previous === undefined) {
+    authorizationServer = await discoverAuthorizationServer(config.authorizationServer.issuer, actor);
+  } else {
+    actor.note('次の仕事を始める。認可サーバーは、前の仕事で見つけたものを使う');
+    authorizationServer = previous.authorizationServer;
+  }
 
   // 流れの 6：発行関数で、aud を認可サーバーの issuer にした WAG を作る。
-  actor.note(`発行関数で WAG を作る（aud は認可サーバーの issuer${config.scope === undefined ? '' : `、scope は ${config.scope}`}）`);
-  const wag = await agent.issueWag({ audience: authorizationServer.issuer, scope: config.scope });
+  let wag: string;
+  if (config.reuseWag && previous !== undefined) {
+    actor.note('発行関数を呼ばず、前の仕事で出した WAG を、もう一度使う');
+    wag = previous.wag;
+  } else {
+    const audience = config.audience ?? authorizationServer.issuer;
+    const scope = config.scope === undefined ? '' : `、scope は ${config.scope}`;
+    actor.note(`発行関数で WAG を作る（aud は${audience === authorizationServer.issuer ? '認可サーバーの issuer' : `別の認可サーバーの ${audience}`}${scope}）`);
+    wag = await agent.issueWag({ audience, scope: config.scope });
+  }
 
   // 流れの 7、8：WAG を出し、aud をリソースサーバーにしたアクセストークンを受け取る。
-  actor.note(`WAG を jwt-bearer グラントでトークンエンドポイントに出す（resource は ${config.resource}）。client_id もクライアント認証も送らない`);
+  const clientId = config.clientId === undefined ? 'client_id もクライアント認証も送らない' : `client_id=${config.clientId} を付ける（クライアント認証はしない）`;
+  actor.note(`WAG を jwt-bearer グラントでトークンエンドポイントに出す（resource は ${config.resource}）。${clientId}`);
   const token = await exchangeWag(
     authorizationServer.tokenEndpoint,
-    { assertion: wag, resource: config.resource },
+    { assertion: wag, resource: config.resource, clientId: config.clientId },
     actor.fetch,
   );
   if (token.status !== 200) {
-    throw new Error(`token endpoint answered ${token.status}: ${JSON.stringify(token.body)}`);
+    actor.note(`トークンエンドポイントが ${token.status} ${token.body.error ?? ''} で断ったので、MCP サーバーは呼ばない`);
+    return { authorizationServer, wag, token };
   }
   actor.note(describeTokenResponse(token.body));
 
@@ -167,7 +208,7 @@ export async function runAgent(agent: LaunchedAgent, config: AgentConfig) {
     [{ name: 'whoami' }, { name: 'list_tickets' }],
     actor,
   );
-  return { authorizationServer, wag, token, whoami, tickets };
+  return { authorizationServer, wag, token, tools: { whoami, tickets } };
 }
 
 /** トークンエンドポイントの応答を、何を受け取ったかの説明にする（記録のため）。 */

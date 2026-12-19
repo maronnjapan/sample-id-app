@@ -10,7 +10,7 @@ import { summarizeJwt, type Party } from '@wag-sample/trace';
 import { Hono } from 'hono';
 import { SignJWT, type JWTPayload } from 'jose';
 import { loadSigningKey } from './signing-key.js';
-import { agentParty, checker, tracer } from './trace.js';
+import { agentParty, tracer } from './trace.js';
 
 /** WAG の JOSE ヘッダーの typ（§5.1 の MUST）。この WIP は、ほかの種類の JWT にこの値を使わない。 */
 export const WAG_TYP = 'oauth-wag+jwt';
@@ -34,7 +34,7 @@ export interface WagRequest {
 }
 
 /** WAG の JOSE ヘッダーとクレーム。 */
-export interface WagParts {
+interface WagParts {
   header: { typ: string; alg: string; kid: string };
   claims: JWTPayload;
 }
@@ -46,22 +46,10 @@ export interface WorkloadIdentityProvider {
   routes: Hono;
   /** WAG の発行関数。ランチャーが、Agent ごとにその Agent の値を束縛してランタイムに渡す。 */
   issueWag(agent: AgentIdentity, request: WagRequest): Promise<string>;
-  /**
-   * 確かめる（checks.ts）ためだけに使う、WAG の組み立てと署名。
-   * 書き換えた WAG を作るのに使う。本来の WIP は、任意のクレームに署名する関数を外に出さない。
-   */
-  forChecks: {
-    build(agent: AgentIdentity, request: WagRequest): WagParts;
-    sign(parts: WagParts): Promise<string>;
-  };
 }
 
-/**
- * WIP を作る。
- *
- * 署名用の鍵の組（ES256）を作り（流れの 1）、WAG を発行してよい認可サーバー（流れの 2）を覚える。
- */
-export async function createWorkloadIdentityProvider(options: {
+/** WIP の設定。 */
+export interface WipSettings {
   /** この WIP の issuer identifier。https の URL（§5.1） */
   issuer: string;
   /** WAG を発行してよい認可サーバーの issuer identifier。ランチャーに設定する */
@@ -70,10 +58,25 @@ export async function createWorkloadIdentityProvider(options: {
   lifetimeSeconds: number;
   /** 署名鍵を置くファイル。次に起動したときも同じ鍵を使う（signing-key.ts）。省略すると、鍵はメモリーにだけある */
   keyFile?: string;
-  /** 動きの記録での列と名前（trace.ts） */
-  party: Party;
-}): Promise<WorkloadIdentityProvider> {
-  const { issuer, authorizationServers, lifetimeSeconds } = options;
+  /**
+   * WIP の時計のずれ（秒）。負の値なら遅れている。WAG の iat と exp が、その分ずれる。
+   * 遅れた時計の WIP が出した WAG を、中央 IdP が拒否するケース（cases.ts）を動かすためだけにある。
+   */
+  clockSkewSeconds?: number;
+}
+
+/**
+ * WIP を作る。
+ *
+ * 署名用の鍵の組（ES256）を作り（流れの 1）、WAG を発行してよい認可サーバー（流れの 2）を覚える。
+ */
+export async function createWorkloadIdentityProvider(
+  options: WipSettings & {
+    /** 動きの記録での列と名前（trace.ts） */
+    party: Party;
+  },
+): Promise<WorkloadIdentityProvider> {
+  const { issuer, authorizationServers, lifetimeSeconds, clockSkewSeconds = 0 } = options;
   const wip = tracer.as(options.party);
 
   // 流れの 1：署名用の鍵の組を作る（ファイルがあれば、前に作った鍵を読む）。
@@ -82,6 +85,9 @@ export async function createWorkloadIdentityProvider(options: {
   const jwksUri = `${issuer}/jwks.json`;
   wip.note(`署名鍵（ES256）を${origin}。kid は ${kid}`);
   wip.note(`WAG を発行してよい認可サーバー: ${authorizationServers.join('、')}。WAG の有効期間は ${lifetimeSeconds} 秒`);
+  if (clockSkewSeconds !== 0) {
+    wip.note(`WIP の時計が ${Math.abs(clockSkewSeconds)} 秒${clockSkewSeconds < 0 ? '遅れて' : '進んで'}いる。WAG の iat と exp も、その分ずれる`);
+  }
 
   // issuer の URL 配下で、メタデータと公開鍵を公開する（§6.1）。
   // 認可サーバーは、登録した jwks_uri から鍵を取る。鍵を入れ替えても、認可サーバーの管理者の作業は要らない（§6.1 の SHOULD）。
@@ -92,7 +98,7 @@ export async function createWorkloadIdentityProvider(options: {
   routes.get('/jwks.json', (c) => c.json(jwks));
 
   function build(agent: AgentIdentity, request: WagRequest): WagParts {
-    const now = Math.floor(Date.now() / 1000);
+    const now = Math.floor(Date.now() / 1000) + clockSkewSeconds;
     return {
       header: { typ: WAG_TYP, alg: 'ES256', kid },
       claims: {
@@ -138,21 +144,6 @@ export async function createWorkloadIdentityProvider(options: {
         },
         { args: request, describe: () => 'WAG' },
       );
-    },
-    forChecks: {
-      build,
-      sign: (parts) =>
-        tracer.call(
-          checker.party,
-          options.party,
-          '確かめるための署名を頼む（書き換えた WAG）',
-          async () => {
-            const wag = await sign(parts);
-            wip.note(`渡されたヘッダーとクレームに、そのまま署名した: ${summarizeJwt(parts)}`);
-            return wag;
-          },
-          { args: parts, describe: () => '書き換えた WAG' },
-        ),
     },
   };
 }

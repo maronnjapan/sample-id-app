@@ -16,7 +16,7 @@ import { dirname, isAbsolute, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { MiddlewareHandler } from 'hono';
 
-export { writeViewer, type Lane } from './viewer.js';
+export { writeViewer, type Lane, type ViewerCase } from './viewer.js';
 
 /** 記録に出てくる参加者。 */
 export interface Party {
@@ -110,6 +110,8 @@ export interface Actor {
 export interface Tracer {
   /** このプロセスが記録を始めた時刻（単調増加の時計、ミリ秒） */
   startedAt: number;
+  /** 今の時刻（単調増加の時計、ミリ秒）。一つのプロセスでいくつも動かすとき、それぞれの始まりを writeViewer の since に渡す */
+  now(): number;
   as(party: Party): Actor;
   /** 受けたリクエストと応答を記録する Hono のミドルウェア。処理の間のメモは、このリクエストに結び付ける */
   middleware(to: Party): MiddlewareHandler;
@@ -121,9 +123,9 @@ export interface Tracer {
     run: () => Promise<T>,
     options?: { args?: unknown; describe?: (value: T) => string },
   ): Promise<T>;
-  /** 図の区切り（例: 確かめること 3）。`lines` は見出しの下に出す */
+  /** 区切り（例: ケース「typ 違い」）。端末に見出しとして出す。`lines` は見出しの下に出す */
   chapter(title: string, ...lines: string[]): void;
-  /** 区切りの結果（期待どおりか） */
+  /** 動かした結果（期待どおりか）。図の最後の行になる */
   verdict(ok: boolean, detail: string): void;
   /**
    * このプロセスが送るリクエストのすべてに、`from` として名乗らせる（globalThis.fetch を包む）。
@@ -165,11 +167,13 @@ export function createTracer(options: {
   /** 端末に最後に出した行が、どのリクエストのものか */
   let lastScope: string | undefined;
 
+  const now = () => Number(process.hrtime.bigint()) / 1e6;
+
   function record(event: NewEvent): TraceEvent {
     const stamped = {
       id: `${options.process}:${++sequence}`,
       process: options.process,
-      t: Number(process.hrtime.bigint()) / 1e6,
+      t: now(),
       at: new Date().toISOString(),
       ...event,
     } as TraceEvent;
@@ -220,6 +224,7 @@ export function createTracer(options: {
 
   return {
     startedAt,
+    now,
 
     as(party) {
       return {

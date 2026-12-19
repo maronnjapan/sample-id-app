@@ -59,7 +59,7 @@ sequenceDiagram
 
 ## セットアップと動かし方
 
-準備（Node.js 22 以上、`npm install`、`npm run certs`）は、リポジトリの [README のセットアップ](../../README.md#セットアップ)のとおりです。
+準備（Node.js 22.12 以上、`npm install`、`npm run certs`）は、リポジトリの [README のセットアップ](../../README.md#セットアップ)のとおりです。
 コマンドは `wag-draft-2-app/` で実行します。
 
 ```bash

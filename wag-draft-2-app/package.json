@@ -3,7 +3,7 @@
   "private": true,
   "description": "Workload Authorization Grant (draft-carleton-workload-authz-grant-02) を、3 つのアプリで動かして試すサンプル",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.12"
   },
   "workspaces": [
     "trace",
@@ -25,5 +25,10 @@
   "devDependencies": {
     "concurrently": "^10.1.0",
     "wait-on": "^9.5.1"
+  },
+  "overrides": {
+    "@modelcontextprotocol/sdk": {
+      "hono": "^5.0.3"
+    }
   }
 }

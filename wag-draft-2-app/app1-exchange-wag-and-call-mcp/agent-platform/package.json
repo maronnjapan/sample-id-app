@@ -4,17 +4,17 @@
   "type": "module",
   "description": "アプリ①のプラットフォーム。ランチャー、WAG の発行関数（Workload Identity Provider）、Agent のランタイム",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.12"
   },
   "scripts": {
     "start": "NODE_EXTRA_CA_CERTS=../../certs/localhost.pem tsx src/index.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@hono/node-server": "^2.1.11",
+    "@hono/node-server": "^2.1.13",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@wag-sample/trace": "*",
-    "hono": "^4.13.13",
+    "hono": "^5.0.3",
     "jose": "^6.3.1"
   },
   "devDependencies": {

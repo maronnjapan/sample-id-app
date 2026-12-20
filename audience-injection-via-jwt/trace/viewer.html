@@ -1,0 +1,608 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>動きの記録</title>
+<!--
+  動きの記録を、シーケンス図で一歩ずつ見るためのページ。
+  trace/src/viewer.ts が、各プロセスの記録をこのファイルの trace-data に埋め込んで、traces/<アプリ>.html に書き出す。
+  1 回動かした分の、実際に通った経路だけを描く。図には、参加者の間のリクエストと応答を並べ、区切りの見出しを挟み、最後に結果を置く。
+  右の欄には、選んだ一歩の短い説明と、実際の値（URL、ヘッダー、本文、JWT の中身）を出す。
+  ほかのファイルもネットワークも使わない。記録の文字列は、すべて textContent で入れる（HTML として解釈しない）。
+-->
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #ffffff;
+    --pane: #f6f8fa;
+    --border: #d0d7de;
+    --text: #1f2328;
+    --muted: #656d76;
+    --lifeline: #d0d7de;
+    --hover: rgba(140, 149, 159, 0.10);
+    --current: rgba(255, 214, 0, 0.32);
+    --current-edge: #d4a72c;
+    --line: #424a53;
+    --line-response: #6e7781;
+    --line-error: #cf222e;
+    --mark: rgba(9, 105, 218, 0.10);
+    --mark-edge: #0969da;
+    --ok: #1a7f37;
+    --ng: #cf222e;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0d1117;
+      --pane: #161b22;
+      --border: #30363d;
+      --text: #e6edf3;
+      --muted: #8d96a0;
+      --lifeline: #30363d;
+      --hover: rgba(177, 186, 196, 0.08);
+      --current: rgba(187, 128, 9, 0.30);
+      --current-edge: #bb8009;
+      --line: #c9d1d9;
+      --line-response: #8d96a0;
+      --line-error: #f85149;
+      --mark: rgba(56, 139, 253, 0.15);
+      --mark-edge: #4493f8;
+      --ok: #3fb950;
+      --ng: #f85149;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
+    font: 13px/1.6 system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", Meiryo, sans-serif;
+    color: var(--text);
+    background: var(--bg);
+  }
+  button { font: inherit; color: inherit; }
+  pre, .mono, table.kv td { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-size: 12px; }
+
+  /* 上の帯 */
+  header {
+    display: flex; align-items: center; gap: 8px 14px;
+    padding: 8px 14px; border-bottom: 1px solid var(--border); background: var(--pane);
+  }
+  header .heading { flex: 1; min-width: 0; }
+  header h1 { margin: 0; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* 資料のどこに当たるかと、期待。長ければ 2 行まで折り返し、残りは省く（全文は title で見られる） */
+  #about {
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+    margin: 2px 0 0; color: var(--muted); font-size: 12px;
+  }
+  #about b { margin-right: 6px; color: var(--text); font-weight: 600; }
+  header nav { display: flex; align-items: center; gap: 6px; }
+  header button { width: 34px; padding: 3px 0; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); cursor: pointer; }
+  header button:hover { border-color: var(--line); }
+  #position { min-width: 5.5em; text-align: center; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+  main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(340px, 44%); min-height: 0; }
+  @media (max-width: 860px) {
+    header { flex-wrap: wrap; }
+    main { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
+    #details { border-left: none !important; border-top: 1px solid var(--border); }
+  }
+
+  /* シーケンス図。--lane-count と --lanes-height は JS が決める */
+  #stage { overflow: auto; }
+  #canvas { position: relative; min-width: calc(var(--lane-count, 3) * 120px); }
+  #lanes {
+    position: sticky; top: 0; z-index: 2; height: var(--lanes-height, 40px);
+    background: var(--bg); border-bottom: 1px solid var(--border);
+  }
+  .lane-head {
+    position: absolute; top: 9px; width: calc(100% / var(--lane-count, 3) - 6px); transform: translateX(-50%);
+    text-align: center; font-size: 12px; font-weight: 600; line-height: 1.3; word-break: keep-all;
+  }
+  .lane-head small { display: block; color: var(--muted); font-weight: 400; font-size: 11px; }
+  #diagram { position: relative; padding-bottom: 40vh; }
+  .lifeline { position: absolute; top: 0; bottom: 0; border-left: 1px dashed var(--lifeline); }
+  .row { position: relative; cursor: pointer; scroll-margin: calc(var(--lanes-height, 40px) + 12px) 0 40px; }
+  .row:hover { background: var(--hover); }
+  .row.current { background: var(--current); box-shadow: inset 3px 0 0 var(--current-edge); }
+
+  .row.arrow { height: 34px; }
+  .line { position: absolute; top: 24px; height: 0; border-top: 2px solid var(--line); }
+  .response .line { border-top-style: dashed; border-top-color: var(--line-response); }
+  .error .line { border-top-color: var(--line-error); }
+  .line::after { content: ''; position: absolute; top: -6px; border: 5px solid transparent; }
+  .right .line::after { right: -2px; border-right-width: 0; border-left: 9px solid var(--line); }
+  .left .line::after { left: -2px; border-left-width: 0; border-right: 9px solid var(--line); }
+  .response.right .line::after { border-left-color: var(--line-response); }
+  .response.left .line::after { border-right-color: var(--line-response); }
+  .error.right .line::after { border-left-color: var(--line-error); }
+  .error.left .line::after { border-right-color: var(--line-error); }
+  .label { position: absolute; top: 3px; font-size: 12px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .label span { padding: 0 4px; border-radius: 3px; background: var(--bg); }
+  .row.current .label span { background: transparent; }
+  .error .label { color: var(--line-error); font-weight: 600; }
+
+  /* 区切りの見出し（例: 1. メタデータを読む）。一歩としては数えない */
+  .row.section { cursor: default; z-index: 1; margin-top: 10px; padding: 3px 12px; font-size: 12px; font-weight: 600; color: var(--muted); }
+  .row.section span { padding: 1px 8px; border-radius: 10px; background: var(--pane); border: 1px solid var(--border); }
+  .row.section:hover { background: none; }
+
+  /* 起動時の設定。最初の一歩として選べる */
+  .row.setup { height: 30px; padding: 5px 12px; color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--border); }
+
+  .row.verdict { height: 30px; margin-top: 8px; padding: 5px 12px; border-top: 1px solid var(--border); font-weight: 600; }
+  .verdict.ok { color: var(--ok); }
+  .verdict.ng { color: var(--ng); }
+
+  /* 右の欄 */
+  #details { overflow: auto; padding: 14px 18px 40px; border-left: 1px solid var(--border); }
+  #details h2 { margin: 0 0 6px; font-size: 15px; }
+  #details h2 small { margin-right: 6px; color: var(--muted); font-size: 12px; font-weight: 400; }
+  .explain { margin: 0 0 14px; font-size: 14px; }
+  .explain p { margin: 0 0 2px; overflow-wrap: anywhere; }
+  .startline { margin: 0 0 8px; padding: 6px 10px; border-radius: 6px; background: var(--pane); font-weight: 600; word-break: break-all; }
+  table.kv { width: 100%; margin: 0 0 10px; border-collapse: collapse; }
+  table.kv th, table.kv td { padding: 4px 6px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+  table.kv th { width: 1%; color: var(--muted); font-size: 12px; font-weight: 600; white-space: nowrap; }
+  table.kv td { word-break: break-all; }
+  table.kv table.kv { margin: 6px 0 2px; }
+  table.kv tr.mark > th, table.kv tr.mark > td { background: var(--mark); }
+  table.kv tr.mark > th { color: var(--mark-edge); box-shadow: inset 3px 0 0 var(--mark-edge); }
+  .jwt-title { display: block; margin-top: 6px; color: var(--muted); font-family: system-ui, sans-serif; font-size: 11px; }
+  .group th { padding-top: 6px; color: var(--muted); font-size: 11px; font-weight: 400; border-bottom: none; }
+  .hint { color: var(--muted); font-family: system-ui, sans-serif; }
+  .caption { margin: 12px 0 4px; color: var(--muted); font-size: 12px; }
+  .where { margin: -8px 0 12px; color: var(--muted); font-size: 12px; }
+  .notes { margin: 0 0 10px; padding: 6px 10px 6px 26px; border-radius: 6px; background: var(--pane); }
+  .notes li { margin: 2px 0; }
+  .notes li.mark { background: var(--mark); box-shadow: -3px 0 0 var(--mark-edge); border-radius: 2px; }
+  pre { margin: 0 0 10px; padding: 8px 10px; overflow: auto; border-radius: 6px; background: var(--pane); white-space: pre-wrap; word-break: break-all; }
+  details > summary { margin: 4px 0; color: var(--muted); font-size: 12px; cursor: pointer; }
+  .empty { padding: 40px; color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <div class="heading">
+    <h1 id="title">動きの記録</h1>
+    <p id="about"></p>
+  </div>
+  <nav>
+    <button id="prev" title="前へ（←）">◀</button>
+    <span id="position"></span>
+    <button id="next" title="次へ（→）">▶</button>
+  </nav>
+</header>
+<main>
+  <section id="stage">
+    <div id="canvas">
+      <div id="lanes"></div>
+      <div id="diagram"></div>
+    </div>
+  </section>
+  <aside id="details"></aside>
+</main>
+<script type="application/json" id="trace-data">__TRACE_DATA__</script>
+<script>
+(() => {
+  'use strict';
+  const data = JSON.parse(document.getElementById('trace-data').textContent);
+  const $ = (id) => document.getElementById(id);
+  const STATUS_TEXT = {
+    200: 'OK', 201: 'Created', 204: 'No Content', 302: 'Found', 303: 'See Other', 400: 'Bad Request',
+    401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed', 500: 'Internal Server Error',
+  };
+  /** フォームの値と応答の JSON のうち、JWT が入るもの */
+  const JWT_NAMES = {
+    client_assertion: 'クライアントアサーション',
+    access_token: 'アクセストークン',
+    id_token: 'ID トークン',
+    token: '取り消すトークン',
+  };
+  /** grant_type の値の説明 */
+  const GRANT_NAMES = {
+    client_credentials: 'クライアントクレデンシャルズ',
+    authorization_code: '認可コード',
+    'urn:openid:params:grant-type:ciba': 'CIBA',
+  };
+
+  // ---------- 小さな道具 ----------
+  function el(tag, props, ...children) {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(props || {})) {
+      if (value === undefined || value === null || value === false) continue;
+      if (key === 'class') node.className = value;
+      else if (key === 'style') Object.assign(node.style, value);
+      else if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
+      else node.setAttribute(key, value === true ? '' : String(value));
+    }
+    for (const child of children.flat(Infinity)) {
+      if (child === undefined || child === null || child === false) continue;
+      node.append(child instanceof Node ? child : String(child));
+    }
+    return node;
+  }
+  const short = (text) => String(text).replace(/\b([0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/g, '$1…');
+  /** 日本語の文に置く語。英数字で終わるなら、後ろに空白を入れる（例: CIBA の、認可サーバーの）。 */
+  const word = (text) => `${text}${/[A-Za-z0-9)\]]$/.test(text) ? ' ' : ''}`;
+  const headerOf = (headers, name) => (headers || []).find(([key]) => key.toLowerCase() === name)?.[1];
+  const headersOf = (headers, name) => (headers || []).filter(([key]) => key.toLowerCase() === name).map(([, value]) => value);
+  function tryJson(text) {
+    if (typeof text !== 'string' || text === '') return undefined;
+    try { return JSON.parse(text); } catch { return undefined; }
+  }
+  function base64url(text) {
+    const padded = text.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((text.length + 3) % 4);
+    return new TextDecoder().decode(Uint8Array.from(atob(padded), (c) => c.charCodeAt(0)));
+  }
+  function decodeJwt(text) {
+    if (typeof text !== 'string' || !/^[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*$/.test(text)) return undefined;
+    try {
+      const [header, claims] = text.split('.').slice(0, 2).map((part) => JSON.parse(base64url(part)));
+      return header && typeof header === 'object' && 'alg' in header ? { header, claims } : undefined;
+    } catch { return undefined; }
+  }
+  const abbreviate = (jwt) => `${jwt.slice(0, 16)}…${jwt.slice(-6)}`;
+  const urlOf = (url) => { try { return new URL(url, 'http://localhost'); } catch { return undefined; } };
+  const pathOf = (url) => urlOf(url)?.pathname ?? url;
+  /** クエリを除いた URL（例: http://localhost:4102/par）。 */
+  const endpointOf = (url) => { const u = urlOf(url); return u ? `${u.origin}${u.pathname}` : url; };
+  const isForm = (e) => (headerOf(e.headers, 'content-type') || '').includes('application/x-www-form-urlencoded');
+  const formOf = (e) => (e.body && isForm(e) ? new URLSearchParams(e.body) : new URLSearchParams());
+  const isHtml = (e) => (headerOf(e.headers, 'content-type') || '').includes('text/html');
+  /** CIBA の poll モードで、ユーザーの承認を待つ間の答え（CIBA Core 1.0 §11）。エラーの形だが、流れの途中の普通の答えなので、赤くしない。 */
+  const POLLING_ANSWERS = ['authorization_pending', 'slow_down'];
+  const isPollingAnswer = (e) => e.kind === 'response' && POLLING_ANSWERS.includes(tryJson(e.body)?.error);
+
+  // ---------- 記録を読む ----------
+  const all = data.events.filter((e) => e.kind !== 'process');
+  const byId = new Map(all.map((e) => [e.id, e]));
+  // CIBA のバックチャネル認証リクエストで、クライアントが送った binding_message。認証デバイスの画面の、同じ文に印を付ける。
+  const bindingMessages = all
+    .filter((e) => e.kind === 'request' && pathOf(e.url) === '/backchannel_authentication')
+    .map((e) => formOf(e).get('binding_message'))
+    .filter(Boolean);
+  // 図に出すもの。最初の一歩は、各プロセスが起動したときに書き留めた設定（あれば）。
+  // 区切りの見出しは図に出すが、一歩としては数えない。
+  const startupNotes = all.filter((e) => e.kind === 'note' && e.startup === true);
+  const setup = startupNotes.length > 0 ? [{ kind: 'setup', id: 'setup', notes: startupNotes }] : [];
+  const shown = [...setup, ...all.filter((e) => ['request', 'response', 'section', 'verdict'].includes(e.kind))];
+  const steps = shown.filter((e) => e.kind !== 'section');
+  const notesIn = new Map();
+  for (const e of all) {
+    if (e.kind !== 'note' || e.exchange === undefined) continue;
+    if (!notesIn.has(e.exchange)) notesIn.set(e.exchange, []);
+    notesIn.get(e.exchange).push(e);
+  }
+  /** 記録の中の、認可サーバーのメタデータ。aud などの値が、メタデータのどの項目と同じかを示すのに使う。 */
+  const metadata = all
+    .filter((e) => e.kind === 'response' && pathOf(byId.get(e.request)?.url || '').startsWith('/.well-known/'))
+    .map((e) => tryJson(e.body))
+    .filter((json) => json && typeof json.issuer === 'string');
+
+  // ---------- 列 ----------
+  const used = new Map();
+  for (const e of steps) for (const party of [e.from, e.to]) if (party && !used.has(party.lane)) used.set(party.lane, party.name);
+  for (const note of startupNotes) if (!used.has(note.by.lane)) used.set(note.by.lane, note.by.name);
+  const lanes = data.lanes.filter((lane) => used.has(lane.id)).map((lane) => ({ ...lane }));
+  for (const [id, name] of used) if (!lanes.some((lane) => lane.id === id)) lanes.push({ id, name: name || id });
+  lanes.forEach((lane, index) => { lane.index = index; });
+  const laneById = new Map(lanes.map((lane) => [lane.id, lane]));
+  const laneX = (id) => (((laneById.get(id)?.index ?? 0) + 0.5) / Math.max(lanes.length, 1)) * 100;
+  const nameOf = (party) => party.name || laneById.get(party.lane)?.name || party.lane;
+
+  // ---------- 短い説明 ----------
+  function explainRequest(e) {
+    // 送った側が添えた説明（何をするリクエストか）があれば、それを出す。
+    if (Array.isArray(e.intent) && e.intent.length > 0) return e.intent;
+    const path = pathOf(e.url);
+    if (path.endsWith('/jwks.json')) {
+      const parent = byId.get(e.parent);
+      if (parent && formOf(parent).has('client_assertion')) {
+        return [`${word(pathOf(parent.url))}に届いた client_assertion の署名を確かめるため、クライアントが登録した jwks_uri から、公開鍵（JWK Set）を取る`];
+      }
+      return [`署名を確かめるための公開鍵（JWK Set）を、${word(nameOf(e.to))}から取る`];
+    }
+    if (path.startsWith('/.well-known/')) return ['認可サーバーのメタデータを取る'];
+    return [e.label];
+  }
+
+  function explainResponse(e) {
+    const request = byId.get(e.request);
+    const path = pathOf(request?.url || '');
+    const json = tryJson(e.body);
+    const lines = (...list) => list.filter(Boolean);
+    if (json?.error === 'authorization_pending') {
+      return lines(
+        `${e.status}（authorization_pending）で答えた。ユーザーが、まだ承認も拒否もしていない`,
+        'poll モードのクライアントは、interval 秒ずつ空けて、トークンエンドポイントに取りに来る（CIBA Core 1.0 §11）',
+      );
+    }
+    if (typeof json?.error === 'string') {
+      return lines(`${e.status}（${json.error}）で答えた`, json.error_description && `理由: ${json.error_description}`);
+    }
+    const location = headerOf(e.headers, 'location');
+    if (location) {
+      const target = urlOf(location);
+      const where = target && request && target.origin !== urlOf(request.url)?.origin ? `${target.host} の ` : '';
+      return lines(`${e.status} で、${where}${word(target?.pathname ?? location)}へリダイレクトさせた`);
+    }
+    if (path === '/register' && e.status === 201) return lines(`クライアントを登録し、client_id（${json?.client_id}）を返した`);
+    if (path === '/par' && e.status === 201) return lines(`認可リクエストを預かり、request_uri を返した（${json?.expires_in} 秒有効）`);
+    if (path === '/backchannel_authentication' && e.status === 200) {
+      return lines(`認証リクエストを受け付け、auth_req_id を返した（${json?.expires_in} 秒有効。トークンを取りに来る間隔は ${json?.interval ?? 5} 秒）`);
+    }
+    if (path === '/token' && e.status === 200) {
+      const tokens = ['access_token', 'id_token', 'refresh_token'].filter((key) => typeof json?.[key] === 'string');
+      return lines(`トークン（${tokens.join('、')}）を発行した`);
+    }
+    if (path === '/revoke' && e.status === 200) return lines('トークンの取り消しを受け付けた（RFC 7009 §2.2 では、本文のない 200 を返す）');
+    if (path.endsWith('/jwks.json')) return lines('公開鍵（JWK Set）を返した');
+    if (path.startsWith('/.well-known/')) return lines('認可サーバーのメタデータを返した');
+    if (isHtml(e)) return lines(`画面（${htmlTitle(e.body) || 'HTML'}）を返した`);
+    return lines(`${e.status} を返した`);
+  }
+
+  // ---------- 図を描く ----------
+  function arrowRow(e) {
+    const x1 = laneX(e.from.lane);
+    const x2 = laneX(e.to.lane);
+    const left = Math.min(x1, x2);
+    const width = Math.max(Math.abs(x2 - x1), 2);
+    const error = e.kind === 'response' && e.status >= 400 && !isPollingAnswer(e);
+    const row = el('div', { class: `row arrow ${e.kind} ${x2 >= x1 ? 'right' : 'left'}${error ? ' error' : ''}` });
+    row.append(el('div', { class: 'line', style: { left: `${left}%`, width: `${width}%` } }));
+    // 矢印が短いときも読めるよう、ラベルは矢印より広く取る（図の端からははみ出さない）。
+    const span = Math.min(98, Math.max(width, 34));
+    const start = Math.max(1, Math.min(99 - span, left + width / 2 - span / 2));
+    row.append(el('div', { class: 'label', style: { left: `${start}%`, width: `${span}%` } }, el('span', null, short(e.label))));
+    row.title = `${nameOf(e.from)} → ${nameOf(e.to)}: ${e.label}`;
+    return row;
+  }
+
+  function renderRow(e) {
+    if (e.kind === 'verdict') return el('div', { class: `row verdict ${e.ok ? 'ok' : 'ng'}` }, e.ok ? '✔ 期待どおり' : '✘ 期待と違う');
+    if (e.kind === 'section') return el('div', { class: 'row section' }, el('span', null, e.title));
+    if (e.kind === 'setup') return el('div', { class: 'row setup' }, `起動時の設定（${e.notes.length} 件）`);
+    return arrowRow(e);
+  }
+
+  let rows = [];
+  function render() {
+    $('canvas').style.setProperty('--lane-count', String(Math.max(lanes.length, 1)));
+    $('lanes').replaceChildren(...lanes.map((lane) => el('div', {
+      class: 'lane-head', style: { left: `${laneX(lane.id)}%` }, title: [lane.name, lane.detail].filter(Boolean).join('\n'),
+    }, lane.name, lane.detail ? el('small', null, lane.detail) : null)));
+    const tallest = Math.max(0, ...[...$('lanes').children].map((head) => head.offsetHeight));
+    $('stage').style.setProperty('--lanes-height', `${Math.max(40, tallest + 16)}px`);
+    $('lanes').style.height = `${Math.max(40, tallest + 16)}px`;
+    if (steps.length === 0) {
+      $('diagram').replaceChildren(el('div', { class: 'empty' }, '記録がありません。'));
+      return;
+    }
+    const diagramRows = shown.map((e) => {
+      const row = renderRow(e);
+      if (e.kind !== 'section') {
+        const index = steps.indexOf(e);
+        row.addEventListener('click', () => go(index));
+        rows.push(row);
+      }
+      return row;
+    });
+    $('diagram').replaceChildren(...lanes.map((lane) => el('div', { class: 'lifeline', style: { left: `${laneX(lane.id)}%` } })), ...diagramRows);
+  }
+
+  // ---------- 右の欄 ----------
+  function relative(seconds) {
+    const rounded = Math.round(seconds);
+    return rounded >= 0 ? `${rounded} 秒後` : `${-rounded} 秒前`;
+  }
+  /** 値が、記録の中の認可サーバーのメタデータのどの項目と同じか（例: メタデータの token_endpoint と同じ）。 */
+  function metadataNames(value) {
+    const names = [];
+    for (const json of metadata) {
+      for (const [key, item] of Object.entries(json)) if (item === value && !names.includes(key)) names.push(key);
+    }
+    return names;
+  }
+  /** クライアントアサーションの aud が、どこから来た値か（このリクエストの宛先、メタデータのどの項目）。 */
+  function audienceHint(value, e) {
+    const values = [value].flat().filter((item) => typeof item === 'string');
+    const parts = [];
+    for (const item of values) {
+      const facts = [];
+      if (e.kind === 'request' && item === endpointOf(e.url)) facts.push('このリクエストの宛先の URL と同じ');
+      const names = metadataNames(item);
+      if (names.length > 0) facts.push(`メタデータの ${names.join('、')} と同じ値`);
+      if (facts.length > 0) parts.push(values.length > 1 ? `${item}: ${facts.join('。')}` : facts.join('。'));
+    }
+    return parts.join('／');
+  }
+  /** JWT のヘッダー（typ、alg、kid）とクレーム。時刻のクレームには、この手順の時点からの秒数を添える。 */
+  function jwtTable(jwt, title, e, name) {
+    const decoded = decodeJwt(jwt);
+    if (decoded === undefined) return null;
+    const when = Date.parse(e.at) / 1000;
+    const assertion = name === 'client_assertion';
+    const row = (key, value) => {
+      const text = typeof value === 'string' ? value : JSON.stringify(value);
+      let hint;
+      if (typeof value === 'number' && key === 'exp') hint = value >= when ? `${relative(value - when)}に切れる` : `${relative(value - when)}に切れている`;
+      else if (typeof value === 'number' && ['iat', 'nbf', 'auth_time'].includes(key)) hint = relative(value - when);
+      else if (assertion && key === 'aud') hint = audienceHint(value, e);
+      return el('tr', { class: assertion && key === 'aud' ? 'mark' : null },
+        el('th', null, key), el('td', null, text, hint ? el('span', { class: 'hint' }, `（${hint}）`) : null));
+    };
+    const header = ['typ', 'alg', 'kid'].filter((key) => decoded.header[key] !== undefined);
+    return [
+      el('span', { class: 'jwt-title' }, `${word(title)}の中身（署名は確かめずに読んだもの）`),
+      el('table', { class: 'kv' },
+        el('tr', { class: 'group' }, el('th', { colspan: 2 }, 'ヘッダー')), header.map((key) => row(key, decoded.header[key])),
+        el('tr', { class: 'group' }, el('th', { colspan: 2 }, 'クレーム')), Object.entries(decoded.claims).map(([key, value]) => row(key, value))),
+    ];
+  }
+  /** 値。JWT なら略して、中身を添える（Authorization の Bearer も）。grant_type には説明を添える。 */
+  function valueCell(name, value, title, e) {
+    const bearer = /^(Bearer) (.+)$/i.exec(value);
+    if (bearer && decodeJwt(bearer[2])) return el('td', null, `${bearer[1]} ${abbreviate(bearer[2])}`, jwtTable(bearer[2], title, e, name));
+    if (decodeJwt(value)) return el('td', null, abbreviate(value), jwtTable(value, title, e, name));
+    if (name === 'grant_type' && GRANT_NAMES[value]) return el('td', null, value, el('span', { class: 'hint' }, `（${GRANT_NAMES[value]}）`));
+    return el('td', null, value);
+  }
+  function kvTable(entries, e) {
+    return el('table', { class: 'kv' }, entries.map(([key, value, title]) => el('tr', null, el('th', null, key), valueCell(key, value, title || key, e))));
+  }
+  /** JSON の本文。JWT は略し、中身を下に添える。 */
+  function jsonBlock(body, e) {
+    const json = tryJson(body);
+    if (json === undefined) return el('pre', null, body);
+    const jwts = [];
+    const pretty = JSON.stringify(json, (key, item) => {
+      if (typeof item === 'string' && decodeJwt(item)) {
+        jwts.push([key, JWT_NAMES[key] || key || '値', item]);
+        return abbreviate(item);
+      }
+      return item;
+    }, 2);
+    return [el('pre', null, pretty), jwts.map(([key, title, jwt]) => jwtTable(jwt, title, e, key))];
+  }
+  function htmlTitle(body) {
+    return new DOMParser().parseFromString(body || '', 'text/html').title;
+  }
+  /** HTML の本文。題と、画面に出ている文と、フォーム（送り先と、送る値）を出し、HTML そのものは畳んで添える。 */
+  function htmlBlock(body, e) {
+    const page = new DOMParser().parseFromString(body, 'text/html');
+    const out = [el('div', { class: 'caption' }, `画面: ${page.title || '（題なし）'}`)];
+    // 画面に出ている文（見出し、段落、箇条書き）。フォームの中は、下のフォームの表に出す。
+    const TEXT = 'h1, h2, h3, p, li, dt, dd';
+    const texts = [...page.body.querySelectorAll(TEXT)]
+      .filter((node) => !node.closest('form') && !node.querySelector(TEXT))
+      .map((node) => node.textContent.replace(/\s+/g, ' ').trim())
+      .filter(Boolean);
+    if (texts.length > 0) {
+      out.push(el('div', { class: 'caption' }, '画面の文'), el('ul', { class: 'notes' }, texts.map((text) => {
+        const binding = bindingMessages.find((message) => text.includes(message));
+        return binding === undefined
+          ? el('li', null, text)
+          : el('li', { class: 'mark' }, text, el('span', { class: 'hint' }, '（クライアントがバックチャネル認証リクエストで送った binding_message）'));
+      })));
+    }
+    for (const form of page.querySelectorAll('form')) {
+      const entries = [];
+      for (const input of form.querySelectorAll('input')) {
+        const type = input.getAttribute('type') || 'text';
+        entries.push([input.getAttribute('name') || '（名前なし）', `${input.getAttribute('value') ?? ''}`, `${type === 'hidden' ? '隠し項目' : `入力欄（${type}）`}`]);
+      }
+      for (const button of form.querySelectorAll('button')) {
+        if (button.getAttribute('name')) entries.push([button.getAttribute('name'), button.getAttribute('value') ?? '', `ボタン「${button.textContent.trim()}」`]);
+      }
+      out.push(el('div', { class: 'caption' }, `フォーム: ${(form.getAttribute('method') || 'GET').toUpperCase()} ${form.getAttribute('action') || '（この画面の URL）'}`));
+      out.push(el('table', { class: 'kv' }, entries.map(([name, value, kind]) => el('tr', null,
+        el('th', null, name), el('td', null, value, el('span', { class: 'hint' }, `（${kind}）`))))));
+    }
+    out.push(el('details', null, el('summary', null, 'HTML そのもの'), el('pre', null, body)));
+    return out;
+  }
+
+  function requestValues(e) {
+    const out = [el('div', { class: 'startline mono' }, `${e.method} ${e.url}`)];
+    if (e.where) out.push(el('div', { class: 'where' }, `送ったコード: ${e.where.file}:${e.where.line}${e.where.fn ? `（${e.where.fn}）` : ''}`));
+    const query = [...(urlOf(e.url)?.searchParams ?? [])];
+    if (query.length > 0) out.push(el('div', { class: 'caption' }, 'クエリ'), kvTable(query.map(([key, value]) => [key, value, JWT_NAMES[key]]), e));
+    const headers = [];
+    for (const name of ['authorization', 'origin', 'cookie']) {
+      for (const value of headersOf(e.headers, name)) headers.push([name.replace(/^./, (c) => c.toUpperCase()), value, name === 'authorization' ? 'アクセストークン' : undefined]);
+    }
+    if (headers.length > 0) out.push(el('div', { class: 'caption' }, 'ヘッダー（一部）'), kvTable(headers, e));
+    if (e.body && isForm(e)) out.push(el('div', { class: 'caption' }, '本文（フォーム）'), kvTable([...formOf(e)].map(([key, value]) => [key, value, JWT_NAMES[key]]), e));
+    else if (e.body) out.push(el('div', { class: 'caption' }, '本文'), jsonBlock(e.body, e));
+    return out;
+  }
+  function responseValues(e) {
+    const out = [el('div', { class: 'startline mono' }, `HTTP ${e.status} ${STATUS_TEXT[e.status] || ''}`)];
+    const notes = (notesIn.get(e.request) || []).filter((note) => note.by.lane === e.from.lane);
+    if (notes.length > 0) {
+      out.push(el('div', { class: 'caption' }, `${word(nameOf(e.from))}のメモ（このリクエストを処理しながら書き留めたこと）`),
+        el('ul', { class: 'notes' }, notes.map((note) => el('li', null, short(note.text)))));
+    }
+    const headers = [];
+    for (const name of ['location', 'set-cookie']) {
+      for (const value of headersOf(e.headers, name)) headers.push([name === 'location' ? 'Location' : 'Set-Cookie', value]);
+    }
+    if (headers.length > 0) out.push(el('div', { class: 'caption' }, 'ヘッダー（一部）'), kvTable(headers, e));
+    if (e.body && isHtml(e)) out.push(htmlBlock(e.body, e));
+    else if (e.body) out.push(el('div', { class: 'caption' }, '本文'), jsonBlock(e.body, e));
+    else out.push(el('div', { class: 'caption' }, '本文なし'));
+    return out;
+  }
+
+  function details(e) {
+    const heading = (tag, text) => el('h2', null, el('small', null, tag), text);
+    const explain = (lines) => el('div', { class: 'explain' }, lines.map((line) => el('p', null, short(line))));
+    const between = (x) => `${nameOf(x.from)} → ${nameOf(x.to)}`;
+    switch (e.kind) {
+      case 'request':
+        return [heading('リクエスト', between(e)), explain(explainRequest(e)), requestValues(e)];
+      case 'response':
+        return [heading('応答', between(e)), explain(explainResponse(e)), responseValues(e)];
+      case 'verdict':
+        return [heading('結果', e.ok ? '✔ 期待どおり' : '✘ 期待と違う'), explain([e.detail]),
+          data.about ? el('p', { class: 'caption' }, `期待: ${data.about.expect}`) : null];
+      case 'setup': {
+        // 参加者ごとに、起動したときに書き留めた設定を並べる（列の順）。
+        const parties = lanes.filter((lane) => e.notes.some((note) => note.by.lane === lane.id));
+        return [heading('前提', '起動時の設定'), explain(['各プロセスが、起動したときに書き留めた設定。この後の流れは、この設定で動いた']),
+          parties.map((lane) => [
+            el('div', { class: 'caption' }, lane.name),
+            el('ul', { class: 'notes' }, e.notes.filter((note) => note.by.lane === lane.id).map((note) => el('li', null, short(note.text)))),
+          ])];
+      }
+      default:
+        return [];
+    }
+  }
+
+  // ---------- 動かす ----------
+  let current = 0;
+  function go(index, block = 'nearest') {
+    if (steps.length === 0) return;
+    current = Math.max(0, Math.min(steps.length - 1, index));
+    const e = steps[current];
+    rows.forEach((row, k) => row.classList.toggle('current', k === current));
+    rows[current].scrollIntoView({ block });
+    $('details').replaceChildren(...details(e).flat(Infinity).filter(Boolean));
+    $('details').scrollTop = 0;
+    $('position').textContent = `${current + 1} / ${steps.length}`;
+    try { history.replaceState(null, '', `#${encodeURIComponent(e.id)}`); } catch { /* file: で使えないブラウザもある */ }
+  }
+
+  $('title').textContent = data.title;
+  if (data.about) {
+    $('about').replaceChildren(el('b', null, data.about.source), `期待: ${data.about.expect}`);
+    $('about').title = `${data.about.source}\n期待: ${data.about.expect}`;
+  }
+  document.title = `${data.title}（動きの記録）`;
+  $('prev').addEventListener('click', (event) => { event.currentTarget.blur(); go(current - 1); });
+  $('next').addEventListener('click', (event) => { event.currentTarget.blur(); go(current + 1); });
+  document.addEventListener('keydown', (event) => {
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    const actions = {
+      ArrowRight: () => go(current + 1), ArrowDown: () => go(current + 1),
+      ArrowLeft: () => go(current - 1), ArrowUp: () => go(current - 1),
+      Home: () => go(0, 'start'), End: () => go(steps.length - 1),
+    };
+    const action = actions[event.key];
+    if (action === undefined) return;
+    event.preventDefault();
+    action();
+  });
+
+  render();
+  const initial = decodeURIComponent(location.hash.slice(1));
+  const initialIndex = steps.findIndex((e) => e.id === initial);
+  go(initialIndex >= 0 ? initialIndex : 0, 'start');
+})();
+</script>
+</body>
+</html>

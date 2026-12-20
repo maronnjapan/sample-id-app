@@ -1,0 +1,24 @@
+{
+  "name": "@aud-app6/client",
+  "private": true,
+  "type": "module",
+  "description": "アプリ⑥のクライアント（と認証デバイス）。CIBA の poll モードで、ユーザーの承認を待ってトークンを受け取る",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "tsx src/index.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@aud-sample/trace": "*",
+    "@hono/node-server": "^2.1.13",
+    "hono": "^5.0.3",
+    "jose": "^6.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2"
+  }
+}

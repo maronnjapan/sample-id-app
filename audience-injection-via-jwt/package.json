@@ -1,0 +1,32 @@
+{
+  "name": "audience-injection-via-jwt",
+  "private": true,
+  "description": "OpenID Foundation の Responsible Disclosure Notice（private_key_jwt の audience）に挙がる 6 つの Example の正規の流れを、アプリごとに動かして記録するサンプル",
+  "engines": {
+    "node": ">=22"
+  },
+  "workspaces": [
+    "trace",
+    "app1-par-with-dynamic-registration/*",
+    "app2-ciba-backchannel-request/*",
+    "app3-token-revocation/*",
+    "app4-par-authorization-code-flow/*",
+    "app5-client-credentials-grant/*",
+    "app6-ciba-poll-mode/*"
+  ],
+  "scripts": {
+    "app1": "concurrently --kill-others --success first --names client,as \"wait-on tcp:4102 && npm start --silent -w @aud-app1/client\" \"npm start --silent -w @aud-app1/authorization-server\"",
+    "app2": "concurrently --kill-others --success first --names client,as \"wait-on tcp:4202 && npm start --silent -w @aud-app2/client\" \"npm start --silent -w @aud-app2/authorization-server\"",
+    "app3": "concurrently --kill-others --success first --names client,as \"wait-on tcp:4302 && npm start --silent -w @aud-app3/client\" \"npm start --silent -w @aud-app3/authorization-server\"",
+    "app4": "concurrently --kill-others --success first --names client,as \"wait-on tcp:4402 && npm start --silent -w @aud-app4/client\" \"npm start --silent -w @aud-app4/authorization-server\"",
+    "app5": "concurrently --kill-others --success first --names client,as \"wait-on tcp:4502 && npm start --silent -w @aud-app5/client\" \"npm start --silent -w @aud-app5/authorization-server\"",
+    "app6": "concurrently --kill-others --success first --names client,as \"wait-on tcp:4602 && npm start --silent -w @aud-app6/client\" \"npm start --silent -w @aud-app6/authorization-server\"",
+    "all": "npm run app1 && npm run app2 && npm run app3 && npm run app4 && npm run app5 && npm run app6",
+    "trace": "npm start --silent -w @aud-sample/trace",
+    "typecheck": "npm run typecheck --workspaces"
+  },
+  "devDependencies": {
+    "concurrently": "^10.1.0",
+    "wait-on": "^9.5.1"
+  }
+}

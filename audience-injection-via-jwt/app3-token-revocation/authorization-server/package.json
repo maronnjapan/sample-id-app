@@ -1,0 +1,26 @@
+{
+  "name": "@aud-app3/authorization-server",
+  "private": true,
+  "type": "module",
+  "description": "アプリ③の認可サーバー。クライアントクレデンシャルズでアクセストークンを発行し、取り消しエンドポイントで private_key_jwt のクライアント認証をする",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "tsx src/index.ts",
+    "typecheck": "tsc --noEmit",
+    "generate": "maronn-oidc generate hono --disable pkce,refresh-token,introspection,request-object,form-post-response-mode,implicit-flow,hybrid-flow,oauth-authorization-server-metadata --scope api:read --output ./.generated/oidc-provider --force"
+  },
+  "dependencies": {
+    "@aud-sample/trace": "*",
+    "@hono/node-server": "^2.1.13",
+    "hono": "^5.0.3",
+    "jose": "^6.3.1"
+  },
+  "devDependencies": {
+    "@maronn-openid-connect/cli": "0.24.0",
+    "@types/node": "^22.0.0",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2"
+  }
+}

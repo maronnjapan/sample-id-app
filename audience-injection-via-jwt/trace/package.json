@@ -1,0 +1,25 @@
+{
+  "name": "@aud-sample/trace",
+  "private": true,
+  "type": "module",
+  "description": "動きの記録。各プロセスが受けたリクエストと応答、処理の途中のメモを記録し、ブラウザで一歩ずつ見られるシーケンス図にまとめる。npm start で、それを見せるサーバーを起動する",
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "start": "tsx src/server.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.13",
+    "hono": "^5.0.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2"
+  }
+}

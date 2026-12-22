@@ -3,7 +3,7 @@ import {
   type ClientInfo,
   type ClientKeysByPurpose,
   type TokenClientInfo,
-} from '@maronn-openid-connect/core';
+} from './core/index.js';
 import { configOf } from './features/feature.js';
 import { features } from './features/enabled.js';
 
@@ -138,7 +138,10 @@ export interface ProviderConfig {
   /**
    * The ClientKeyResolver purposes the jwks_uri of a client serves: for these,
    * a client with a jwksUri gets the keys of its jwks_uri only. The same as the
-   * jwksPurposes of dynamic client registration by default.
+   * jwksPurposes of dynamic client registration by default:
+   * request_object, private_key_jwt, dpop, and self_signed_tls_client_auth
+   * (the certificates of a client of the mtls extension, in the x5c of the
+   * keys; RFC 8705 §2.2.2).
    */
   clientJwksUriPurposes: readonly string[];
   /**
@@ -154,6 +157,67 @@ export interface ProviderConfig {
    * does: discovery throws otherwise.
    */
   tokenEndpointAuthSigningAlgValuesSupported: readonly string[];
+  /**
+   * The aliases of the endpoints for clients of mutual TLS
+   * (mtls_endpoint_aliases, RFC 8705 §5), by the name of the metadata of the
+   * endpoint: { token_endpoint: 'https://mtls.op.example.com/token' }. Such a
+   * client calls the alias instead of the endpoint under the issuer, on a
+   * host that asks for a client certificate. The mtls feature publishes the
+   * aliases of the endpoints a client calls directly (the names of
+   * MTLS_ALIAS_ENDPOINT_PATHS, mtls-endpoint-aliases.ts) in discovery; an
+   * alias of any other name, such as authorization_endpoint, is left out.
+   * The checks of the URL of an endpoint accept its alias too: the aud of a
+   * client assertion and, with the dpop feature, the htu of a DPoP proof.
+   * Give an alias only to an endpoint this OP serves, and route the host of
+   * the alias to the OP outside it. Default {} (no alias).
+   */
+  mtlsEndpointAliases: Readonly<Record<string, string>>;
+  /**
+   * Accept only the issuer identifier, as a string, as the aud of a client
+   * assertion (private_key_jwt), as FAPI 2.0 Security Profile §5.3.2.1
+   * requires. false (the default): the aud may be a string or an array, and
+   * is accepted when it names the URL of the endpoint called (or its alias
+   * for clients of mutual TLS) or the issuer (OIDC Core 1.0 §9, RFC 7523 §3).
+   * true: only the string equal to the issuer is accepted; the URL of an
+   * endpoint and any array, even one of the issuer alone, are rejected with
+   * invalid_client. It holds at every endpoint that verifies a client
+   * assertion (client-auth.ts).
+   */
+  requireIssuerAsClientAssertionAudience: boolean;
+  /**
+   * Issue only sender-constrained access tokens, as FAPI 2.0 Security
+   * Profile §5.3.2.1 requires. false (the default): a token request that
+   * binds its tokens to nothing gets Bearer tokens. true: the token endpoint
+   * rejects a request whose tokens no feature bound to a DPoP key or a client
+   * certificate with invalid_request, whatever the grant (the
+   * [require-sender-constraint] block of endpoints/token/pipeline.ts; the
+   * blocks of the wag-draft-02 feature answer before it with a token that is
+   * always a Bearer token, so they refuse their grant themselves), and
+   * the authorization endpoint does not answer a response_type that returns
+   * an access token (one with token: unsupported_response_type), which
+   * discovery and dynamic client registration then leave out too
+   * (endpoints/authorize/response-type.ts). An unbound access token issued
+   * before the setting was turned on stays usable until it expires. An OP
+   * generated without a feature that binds tokens (dpop, mtls) issues no
+   * token while this is true.
+   */
+  requireSenderConstrainedAccessTokens: boolean;
+  /**
+   * Support only confidential clients, as FAPI 2.0 Security Profile §5.3.2.1
+   * requires. A public client is one registered with the
+   * token_endpoint_auth_method none (RFC 6749 §2.1). false (the default):
+   * public clients are served. true: discovery leaves none out of
+   * token_endpoint_auth_methods_supported, dynamic client registration
+   * rejects a registration with none (invalid_client_metadata), and a
+   * registered public client is rejected with invalid_client at the endpoints
+   * that authenticate clients (client-auth.ts) and with unauthorized_client
+   * at the authorization endpoint (confidential-clients.ts).
+   */
+  requireConfidentialClients: boolean;
+  /** 認証とメタデータで許可する方式を同じ一覧に絞る。未指定なら機能の既定値を使う。 */
+  allowedClientAuthMethods?: readonly string[];
+  /** ID トークンと UserInfo の署名に許す方式を一つに絞る。 */
+  requiredResponseSigningAlg?: 'ES256' | 'RS256';
   /**
    * The URLs a client registered for the End-User to see (logo_uri,
    * policy_uri, tos_uri, client_uri; OIDC Dynamic Client Registration 1.0 §2)
@@ -202,9 +266,15 @@ const baseProviderConfig = {
   clientJwksUriMaxBytes: 65536,
   clientJwksUriMaxKeys: 32,
   clientJwksUriCacheMaxEntries: 1000,
-  clientJwksUriPurposes: ['request_object', 'private_key_jwt', 'dpop'],
+  clientJwksUriPurposes: ['request_object', 'private_key_jwt', 'dpop', 'self_signed_tls_client_auth'],
   // OIDC Core 1.0 §9: the asymmetric algs core verifies (RFC 7518 §3.3 / §3.4).
   tokenEndpointAuthSigningAlgValuesSupported: [...SUPPORTED_CLIENT_ASSERTION_SIGNING_ALGS],
+  // RFC 8705 §5: no alias of an endpoint for clients of mutual TLS.
+  mtlsEndpointAliases: {},
+  // FAPI 2.0 Security Profile §5.3.2.1: off unless the OP is set up for the profile.
+  requireIssuerAsClientAssertionAudience: false,
+  requireSenderConstrainedAccessTokens: false,
+  requireConfidentialClients: false,
   // OIDC Dynamic Client Registration 1.0 §2 / §9.1: https only, hosts not compared.
   allowInsecureClientDisplayUris: false,
   requireClientDisplayUriHostMatch: false,

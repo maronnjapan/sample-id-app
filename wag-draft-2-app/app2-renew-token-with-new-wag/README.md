@@ -181,5 +181,5 @@ WAG の有効期間は 10 秒ですが、認可サーバーは時刻のずれを
 | [`agent-platform/src/cases.ts`](./agent-platform/src/cases.ts) | ケース（ふつうの設定と、ケースごとに変える設定、期待） |
 | [`agent-platform/src/report.ts`](./agent-platform/src/report.ts) | 引数でケースを選んで動かし、結果と動きの記録を出す |
 | [`authorization-server/src/index.ts`](./authorization-server/src/index.ts) | 認可サーバーの起動と、WIP の登録 |
-| `authorization-server/src/oidc-provider/` | CLI の生成コード（[変えたところ](../../README.md#生成コードに入れた変更)） |
+| `authorization-server/src/oidc-provider/` | CLI の生成コード（core を含む。[変えたところ](../../README.md#生成コードに入れた変更)） |
 | [`mcp-server/src/index.ts`](./mcp-server/src/index.ts) | MCP サーバーと保護リソースメタデータ |

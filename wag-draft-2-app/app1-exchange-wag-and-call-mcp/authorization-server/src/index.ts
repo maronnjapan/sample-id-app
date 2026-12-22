@@ -1,8 +1,8 @@
 /**
  * アプリ①の認可サーバー。
  *
- * `oidc-provider/` は CLI（`maronn-oidc generate hono --enable wag-draft-02 ...`）の生成物で、WAG の検証とアクセストークンの発行はその中にある。
- * `npm run generate` は、同じ生成物を `.generated/oidc-provider/` に作る（`oidc-provider/` は上書きしない）。
+ * `oidc-provider/` は CLI（`maronn-oidc generate hono --flow ../../op-flow.json ...`）の生成物で、WAG の検証とアクセストークンの発行はその中にある。
+ * `npm run generate` は、`oidc-provider/` を生成し直す（このサンプルが変えたファイルは上書きしない）。
  * このファイルは、WIP の事前登録（流れの 3）をして、生成物を起動する。
  * 生成物に手を入れたのは、jti の再提示を拒否する 1 か所だけである（src/replay.ts）。
  * メタデータは、生成物が /.well-known/oauth-authorization-server（RFC 8414、機能 oauth-authorization-server-metadata）と

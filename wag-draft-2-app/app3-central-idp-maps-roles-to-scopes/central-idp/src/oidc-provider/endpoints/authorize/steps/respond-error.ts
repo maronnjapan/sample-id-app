@@ -1,4 +1,4 @@
-import { AuthorizationError } from '@maronn-openid-connect/core';
+import { AuthorizationError } from '../../../core/index.js';
 import { type AuthorizationOutcome, buildErrorResponse } from '../outcome.js';
 import type { AuthorizationResponseMode } from '../response-mode.js';
 import { step } from '../../step.js';
@@ -41,7 +41,7 @@ export async function authorizationErrorOutcome(
       return {
         kind: 'authorization_response',
         response: await buildErrorResponse(
-          responseMode,
+          responseMode ?? (error as AuthorizationError & { responseMode?: AuthorizationResponseMode }).responseMode,
           error.redirectUri,
           error.error,
           error.state,

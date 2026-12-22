@@ -6,7 +6,7 @@ import {
   createOpaqueAccessTokenIssuer,
   type AccessTokenIssuer,
   type ValidatedTokenRequest,
-} from '@maronn-openid-connect/core';
+} from '../../../core/index.js';
 import { accessTokenClaimsOf, type TokenBinding } from '../../../token-binding.js';
 import { step } from '../../step.js';
 import type { ProviderDependencies } from '../../../dependencies.js';

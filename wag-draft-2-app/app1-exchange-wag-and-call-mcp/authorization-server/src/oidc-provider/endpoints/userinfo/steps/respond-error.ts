@@ -1,4 +1,4 @@
-import { UserInfoError } from '@maronn-openid-connect/core';
+import { UserInfoError } from '../../../core/index.js';
 import { UserInfoEndpointError, userInfoChallengeHeader, type UserInfoChallenges } from '../response.js';
 import { respondUserInfo } from './respond.js';
 import { step } from '../../step.js';

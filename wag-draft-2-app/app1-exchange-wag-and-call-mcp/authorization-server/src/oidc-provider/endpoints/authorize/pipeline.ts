@@ -1,19 +1,15 @@
 import type { AuthorizationOutcome } from './outcome.js';
-import { rawAuthorizationRequestOf, sessionRequestInputOf } from './request.js';
+import { rawAuthorizationRequestOf } from './request.js';
 import type { AuthorizationResponseMode } from './response-mode.js';
-import { completePromptNoneRequest } from './steps/authenticate-silently.js';
 import { continueToLogin } from './steps/continue-to-login.js';
 import { createAuthorizationTransaction } from './steps/create-transaction.js';
-import { issueAuthorizationCodeResponse } from './steps/issue-authorization-code.js';
 import { parseAuthorizationRequest } from './steps/parse-request.js';
 import { resolveAuthorizationClient } from './steps/resolve-client.js';
 import { resolveRedirectTarget } from './steps/resolve-redirect-uri.js';
 import { authorizationErrorOutcome } from './steps/respond-error.js';
-import { reuseExistingSession } from './steps/reuse-session.js';
 import { rejectCombinedPromptNone } from './steps/validate-prompt-combination.js';
 import { validateAuthorizationRequestParams } from './steps/validate-request.js';
-import { verifyIdTokenHint } from './steps/verify-id-token-hint.js';
-import type { ProviderDependencies, ProviderEdge } from '../handler.js';
+import type { ProviderDependencies } from '../handler.js';
 
 /**
  * ステップを順に実行し、認可リクエストの処理結果を返す。
@@ -32,7 +28,6 @@ import type { ProviderDependencies, ProviderEdge } from '../handler.js';
 export async function processAuthorizationRequest(
   deps: ProviderDependencies,
   request: Request,
-  edge: ProviderEdge,
 ): Promise<AuthorizationOutcome> {
   // リクエストが求めたレスポンスモードのうち、機能が応答するもの（JARM、`form_post`、インプリシットフローとハイブリッドフローのフラグメント）を入れる。
   // `redirect_uri` を確かめた後、リクエストの `response_mode` か `response_type` に応答する機能のブロックのうち、最初のものが設定する（どのブロックも、まだ設定されていないときだけ代入する）。
@@ -71,25 +66,6 @@ export async function processAuthorizationRequest(
     const promptValues = transaction.prompt?.trim().split(/\s+/).filter(Boolean) ?? [];
     const promptCombinationError = await rejectCombinedPromptNone(deps, promptValues, transactionId, transaction, issuer, responseMode);
     if (promptCombinationError) return promptCombinationError;
-
-    // [verify-id-token-hint] id_token_hint を検証する — OIDC Core 1.0 §3.1.2.1
-    const hint = await verifyIdTokenHint(deps, transactionId, transaction, issuer, responseMode);
-    if ('kind' in hint) return hint;
-    const { verifiedHintSubject } = hint;
-
-    // [authenticate-silently] prompt=none: 画面を出さずに認証する — OIDC Core 1.0 §3.1.2.1
-    const silent = await completePromptNoneRequest(deps, sessionRequestInputOf(request, edge), { promptValues, transactionId, transaction, verifiedHintSubject, issuer, responseMode });
-    if (silent !== undefined) {
-      if ('kind' in silent) return silent;
-      return issueAuthorizationCodeResponse(deps, { transactionId, transaction, session: silent.session, issuer, responseMode });
-    }
-
-    // [reuse-session] SSO: 有効な OP のセッションを再利用する — OIDC Core 1.0 §3.1.2.3
-    const sso = await reuseExistingSession(deps, sessionRequestInputOf(request, edge), { promptValues, transactionId, transaction, transactionTtlSeconds, verifiedHintSubject });
-    if (sso !== undefined) {
-      if ('kind' in sso) return sso;
-      return issueAuthorizationCodeResponse(deps, { transactionId, transaction, session: sso.session, issuer, responseMode });
-    }
 
     // [continue-to-login] ログイン画面へ進む — OIDC Core 1.0 §3.1.2.3
     return continueToLogin(transactionId, transactionTtlSeconds);

@@ -9,18 +9,18 @@
   "scripts": {
     "start": "NODE_EXTRA_CA_CERTS=../../certs/localhost.pem tsx src/index.ts",
     "typecheck": "tsc --noEmit",
-    "generate": "maronn-oidc generate hono --enable wag-draft-02 --disable pkce,refresh-token,client-credentials,introspection,revocation,request-object,form-post-response-mode,implicit-flow,hybrid-flow --output ./.generated/oidc-provider --force"
+    "generate": "maronn-oidc generate hono --flow ../../op-flow.json --output ./src/oidc-provider --update",
+    "generate:fresh": "maronn-oidc generate hono --flow ../../op-flow.json --output ./.generated/oidc-provider --force"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",
-    "@maronn-openid-connect/core": "0.13.0",
-    "@maronn-openid-connect/experimental": "0.0.21",
+    "@maronn-openid-connect/experimental": "0.0.25",
     "@wag-sample/trace": "*",
     "hono": "^4.13.13",
     "jose": "^6.3.1"
   },
   "devDependencies": {
-    "@maronn-openid-connect/cli": "0.20.0",
+    "@maronn-openid-connect/cli": "0.24.0",
     "@types/node": "^22.0.0",
     "tsx": "^4.0.0",
     "typescript": "^7.0.2"

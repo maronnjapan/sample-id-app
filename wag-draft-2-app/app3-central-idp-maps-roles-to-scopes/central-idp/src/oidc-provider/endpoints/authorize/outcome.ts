@@ -6,7 +6,7 @@ import {
   sanitizeErrorDescription,
   type AuthorizationRequestParams,
   type AuthTransaction,
-} from '@maronn-openid-connect/core';
+} from '../../core/index.js';
 import {
   plainQueryResponse,
   type AuthorizationResponse,
@@ -20,9 +20,11 @@ export type AuthorizationOutcome =
   /**
    * The authorization response for the client — code or redirectable error,
    * in the response mode the request asked for: a redirect, or a form the
-   * browser posts.
+   * browser posts. cookies: Set-Cookie values that answer carries (the ones a
+   * feature adds to a successful response, features/feature.ts
+   * session.authorizationResponse).
    */
-  | { kind: 'authorization_response'; response: AuthorizationResponse }
+  | { kind: 'authorization_response'; response: AuthorizationResponse; cookies?: string[] }
   /**
    * Interactive authentication is needed: continue on the login screen. cookies
    * carries the transaction cookie; transactionId is also carried in the screen URL.
@@ -104,11 +106,14 @@ export async function buildErrorResponse(
  * 認可コードを含む認可レスポンスを組み立てて返す。
  *
  * レスポンスには `code` と `state` を入れる。
+ * `extraParameters` は、機能が成功の認可レスポンスに足すパラメーター（Session Management の `session_state` など、`sessionResponseExtrasOf()`）で、`code` と `state` の前に置く。
+ * 機能が `code` や `state` と同じ名前を返しても、`code` と `state` の値は変わらない。
  * `responseMode` が無ければ、値のあるパラメータをリダイレクト URI のクエリに設定し、`iss` も設定する。
  * リクエストが機能のレスポンスモードを求めていたとき（`responseMode` があるとき）は、同じパラメータをそのモードで返す。
  *
  * @spec OIDC Core 1.0 §3.1.2.5
  * @spec RFC 9207 §2
+ * @spec OpenID Connect Session Management 1.0 §2
  */
 export async function buildSuccessResponse(
   responseMode: AuthorizationResponseMode | undefined,
@@ -116,8 +121,9 @@ export async function buildSuccessResponse(
   code: string,
   state: string | undefined,
   issuer: string,
+  extraParameters: Readonly<Record<string, string>> = {},
 ): Promise<AuthorizationResponse> {
-  const parameters = { code, state };
+  const parameters = { ...extraParameters, code, state };
   if (responseMode) {
     return responseMode.respond(redirectUri, parameters);
   }

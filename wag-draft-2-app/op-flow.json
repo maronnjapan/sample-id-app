@@ -1,0 +1,57 @@
+{
+  "version": 2,
+  "features": {
+    "wagDraft02": true,
+    "oauthAuthorizationServerMetadata": true,
+    "pkce": false,
+    "refreshToken": false,
+    "clientCredentials": false,
+    "introspection": false,
+    "revocation": false,
+    "requestObject": false,
+    "formPostResponseMode": false,
+    "implicitFlow": false,
+    "hybridFlow": false
+  },
+  "endpoints": [
+    "discovery",
+    "authorization-server-metadata",
+    "jwks",
+    {
+      "id": "authorize",
+      "steps": [
+        "parse-request",
+        "resolve-client",
+        "resolve-redirect-uri",
+        "validate-request",
+        "create-transaction",
+        "validate-prompt-combination",
+        "issue-authorization-code",
+        "continue-to-login",
+        "respond-error"
+      ]
+    },
+    "login",
+    "consent",
+    {
+      "id": "token",
+      "steps": [
+        "parse-request",
+        "dispatch-wag-draft-02",
+        "authenticate-client",
+        "dispatch-authenticated-wag-draft-02",
+        "require-sender-constraint",
+        "validate-grant-type",
+        "validate-authorization-code-grant",
+        "select-signing-keys",
+        "resolve-subject",
+        "issue-access-token",
+        "persist-access-token",
+        "build-token-response",
+        "respond",
+        "respond-error"
+      ]
+    },
+    "userinfo"
+  ]
+}

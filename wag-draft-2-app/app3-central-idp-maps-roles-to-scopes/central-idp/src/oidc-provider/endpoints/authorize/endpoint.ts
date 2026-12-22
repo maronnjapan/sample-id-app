@@ -33,9 +33,6 @@ export const endpoint = defineEndpoint({
     'validate-request',
     'create-transaction',
     'validate-prompt-combination',
-    'verify-id-token-hint',
-    'authenticate-silently',
-    'reuse-session',
     'issue-authorization-code',
     'continue-to-login',
     'respond-error',
@@ -45,9 +42,6 @@ export const endpoint = defineEndpoint({
     chain: true,
     off: ['issue-authorization-code'],
     extra: [
-      { from: 'authenticate-silently', to: 'issue-authorization-code', label: 'セッションと同意あり', kind: 'branch' },
-      { from: 'reuse-session', to: 'issue-authorization-code', label: 'セッションと過去の同意あり', kind: 'branch' },
-      { from: 'reuse-session', to: 'continue-to-login', label: '同意画面へ', kind: 'branch' },
     ],
   },
   journeys: [

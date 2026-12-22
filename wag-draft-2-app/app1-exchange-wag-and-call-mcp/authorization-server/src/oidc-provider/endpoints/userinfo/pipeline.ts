@@ -37,6 +37,11 @@ import { respondUserInfo } from './steps/respond.js';
  * protected resource (DPoP-Nonce) and rejects a proof without a nonce it
  * recently provided (use_dpop_nonce, RFC 9449 §9). The 500 for a nonce secret
  * shorter than 32 bytes carries no nonce.
+ *
+ * With the mtls extension, the (feature: mtls) block after the token is
+ * resolved lets a token bound to a client certificate (cnf x5t#S256) be used
+ * only by a request that presents that certificate: any other request is
+ * answered with 401 invalid_token (RFC 8705 §3).
  */
 export const userinfoApp = new Hono<{ Variables: Record<string, any> }>();
 

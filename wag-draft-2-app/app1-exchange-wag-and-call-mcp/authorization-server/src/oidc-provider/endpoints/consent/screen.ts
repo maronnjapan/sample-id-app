@@ -7,7 +7,7 @@ import {
   AuthTransactionError,
   type AuthorizationCodeData,
   type AuthorizationResponseParams,
-} from '@maronn-openid-connect/core';
+} from '../../core/index.js';
 import type { ClientDisplay } from '../../client-display.js';
 import type { AuthorizationResponse } from '../authorize/response-mode.js';
 import type { FormPostOrigin, TransactionReference } from '../../cookies.js';

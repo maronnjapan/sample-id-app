@@ -7,7 +7,7 @@
  * the login form accepts them whichever database the provider is generated
  * with.
  */
-import type { UserClaims } from '@maronn-openid-connect/core';
+import type { UserClaims } from './core/index.js';
 import { createProviderStores, registerUser, type Database } from './db/index.js';
 
 export const developmentUsers: readonly (UserClaims & { password: string })[] = [

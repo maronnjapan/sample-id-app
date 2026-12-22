@@ -263,6 +263,6 @@ JSON-RPC の batch（配列）で送られても、中のツールの呼び出�
 | [`central-idp/src/index.ts`](./central-idp/src/index.ts) | 中央 IdP の起動、WIP の登録と変換表、管理者の API |
 | [`central-idp/src/policy.ts`](./central-idp/src/policy.ts) | ロールを MCP サーバーと scope に変換する判定 |
 | [`central-idp/src/decision-log.ts`](./central-idp/src/decision-log.ts) | 判定の記録 |
-| `central-idp/src/oidc-provider/` | CLI の生成コード（[変えたところ](../../README.md#生成コードに入れた変更)） |
+| `central-idp/src/oidc-provider/` | CLI の生成コード（core を含む。[変えたところ](../../README.md#生成コードに入れた変更)） |
 | [`mcp-server-x-tickets/src/index.ts`](./mcp-server-x-tickets/src/index.ts) | MCP サーバー X |
 | [`mcp-server-y-logs/src/index.ts`](./mcp-server-y-logs/src/index.ts) | MCP サーバー Y |

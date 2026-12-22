@@ -1,5 +1,5 @@
 import type { ConsentError, ConsentOutcome, ConsentRequestInput, ConsentScreen, ConsentSubmission } from './screen.js';
-import { buildConsentRedirect } from './steps/build-authorization-response.js';
+import { buildApprovedConsentRedirect } from './steps/build-authorization-response.js';
 import { denyAuthorizationRequest } from './steps/deny-authorization.js';
 import { describeConsentScreen } from './steps/describe-consent-screen.js';
 import { issueConsentedAuthorizationCode } from './steps/issue-authorization-code.js';
@@ -22,8 +22,10 @@ import type { ProviderDependencies } from '../handler.js';
  * (validateConsentDecision, denyAuthorizationRequest), the authorization code
  * (issueConsentedAuthorizationCode), the consent record
  * (recordConsentDecision) and the authorization response
- * (buildConsentRedirect: RFC 6749 §4.1.2 / RFC 9207 iss, or the response mode
- * of a feature). A request of a response type a feature answers in place of
+ * (buildApprovedConsentRedirect for an approval, with the extras of the
+ * features such as session_state; buildConsentRedirect for the access_denied
+ * of a denial: RFC 6749 §4.1.2 / RFC 9207 iss, or the response mode of a
+ * feature). A request of a response type a feature answers in place of
  * the code alone (the Implicit Flow, the Hybrid Flow) ends in that feature's
  * block instead of the code. None of them builds a Response — each returns an outcome,
  * and page.tsx turns that outcome into a screen or a redirect.
@@ -114,7 +116,7 @@ export async function submitConsent(deps: ProviderDependencies, input: ConsentSu
   await recordConsentDecision(deps, transactionId, transaction, session, authCodeData, grantedScope);
 
   // [build-authorization-response] 認可レスポンスを組み立てる
-  return buildConsentRedirect(deps, transaction, responseParams.redirectUri, {
+  return buildApprovedConsentRedirect(deps, transaction, session, responseParams.redirectUri, {
     code: authCodeData.code,
     state: responseParams.state,
   }, issuer);

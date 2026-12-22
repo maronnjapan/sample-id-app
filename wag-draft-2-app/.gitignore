@@ -1,4 +1,4 @@
-# npm run generate の出力。src/oidc-provider と比べて、生成コードの更新を移すためだけに使う。
+# npm run generate:fresh の出力。src/oidc-provider と比べて、生成コードの更新を移すためだけに使う。
 .generated/
 # 動きの記録（npm run app1 などが書き出す）。動かすたびに作り直す。
 traces/

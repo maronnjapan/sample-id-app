@@ -1,4 +1,4 @@
-import type { TokenRequestParams } from '@maronn-openid-connect/core';
+import type { TokenRequestParams } from '../../../core/index.js';
 import { type TokenRequestBody, TokenEndpointError } from '../response.js';
 import { step } from '../../step.js';
 

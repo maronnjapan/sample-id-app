@@ -28,7 +28,7 @@
 import type { Child } from 'hono/jsx';
 import type { JSX } from 'hono/jsx/jsx-runtime';
 import { raw } from 'hono/html';
-import { buildTransactionPath } from '@maronn-openid-connect/core';
+import { buildTransactionPath } from './core/index.js';
 import type { ClientDisplay } from './client-display.js';
 
 // ============================================================

@@ -53,17 +53,18 @@ sequenceDiagram
 ```text
 wag-draft-2-app/
 ├── package.json                 npm workspaces のルート。起動のスクリプト
+├── op-flow.json                 認可サーバーに生成させる機能とステップ。3 つのアプリで共通
 ├── certs/                       npm run certs が作る証明書と、各サーバーが初回に作る署名鍵（Git には入れない）
 ├── trace/                       動きの記録と、それを一歩ずつ見る HTML とサーバー。どのロールの仕組みでもない、見るための道具
 ├── traces/                      動かすと作られる動きの記録（Git には入れない）
 ├── app1-exchange-wag-and-call-mcp/          アプリ①
 │   ├── agent-platform/                     WIP（WAG の発行関数）、ランチャー、Agent のランタイム、ケース
-│   ├── authorization-server/               認可サーバー。src/oidc-provider/ は CLI の生成コード
+│   ├── authorization-server/               認可サーバー。src/oidc-provider/ は CLI の生成コード（core を含む）
 │   └── mcp-server/                         MCP サーバー
 ├── app2-renew-token-with-new-wag/           アプリ②。アプリ①と同じ 3 つ
 └── app3-central-idp-maps-roles-to-scopes/   アプリ③
     ├── agent-platform/                     プラットフォーム Acme と Globex
-    ├── central-idp/                        中央 IdP。src/oidc-provider/ は CLI の生成コード
+    ├── central-idp/                        中央 IdP。src/oidc-provider/ は CLI の生成コード（core を含む）
     ├── mcp-server-x-tickets/               MCP サーバー X（チケット）
     └── mcp-server-y-logs/                  MCP サーバー Y（ログ）
 ```
@@ -92,15 +93,32 @@ WIP は、ランタイムから呼ばれる関数（WAG の発行関数）とし
 署名は、[Anthropic の実装例](https://platform.claude.com/docs/en/managed-agents/accept-workload-authorization-grants)と同じく ES256 で、WAG の有効期間も同じく 45 秒です（アプリ②だけは 10 秒）。
 
 認可サーバーは、[maronn-openid-connect](https://github.com/maronnjapan/maronn-openid-connect) の CLI が生成した OpenID Provider です。
-`--enable wag-draft-02` で WAG の機能を入れ、使わない機能（リフレッシュトークン、クライアントクレデンシャルなど）は外しました。
-このサンプルで生成コードに入れた変更は、[生成コードに入れた変更](#生成コードに入れた変更)にまとめました。
-`src/oidc-provider/` は、`package.json` の CLI 0.20.0 で生成したコードです。
-認可サーバーのパッケージで `npm run generate` を実行すると、同じ生成コードを `.generated/oidc-provider/` に作ります（Git には入れない）。
-`.generated/` と `src/oidc-provider/` の違いは、[生成コードに入れた変更](#生成コードに入れた変更)だけです。
-`src/oidc-provider/` を上書きしないので、CLI を更新したときは、`.generated/` と見比べて変更を移してください。
+`src/oidc-provider/` は、`package.json` の CLI 0.24.0 で生成したコードに、[少しの変更](#生成コードに入れた変更)を入れたものです。
+以前は npm のパッケージ `@maronn-openid-connect/core` にあった処理も、生成コードの `src/oidc-provider/core/` に入っています。
+実行時に使う maronn-openid-connect のパッケージは、WAG の検証の関数を持つ `@maronn-openid-connect/experimental` だけです。
+
+生成させるものは、WAG を試すのに要る最小限にしました。
+[`op-flow.json`](./wag-draft-2-app/op-flow.json)（CLI のフロー文書）に書き、3 つのアプリで共通に使います。
+
+| | 内容 |
+|---|---|
+| 有効にした機能 | `wag-draft-02`（WAG の引き換え）と `oauth-authorization-server-metadata`（Agent が最初に読む RFC 8414 のメタデータ） |
+| 外した機能 | 既定で有効な残りの機能すべて（PKCE の必須化、リフレッシュトークン、クライアントクレデンシャル、イントロスペクション、失効、Request Object、`form_post`、Implicit Flow、Hybrid Flow） |
+| 外したステップ | `/token` の ID トークンの発行と `acr`・`amr` の決定、`/authorize` の `id_token_hint` の検証、`prompt=none`、SSO |
+
+`/authorize`、`/login`、`/consent`、`/userinfo` と、`core/` のうち外した機能の分は、WAG では使いませんが、CLI では外せないので残っています。
+メタデータにも、これらのエンドポイントや ID トークンの項目が載ります。
+クライアントもユーザーも登録していないので、`/authorize` からトークンを得ることはできません。
+
+CLI を更新したときは、認可サーバーのパッケージで次を実行します。
+
+- `npm run generate` は、`src/oidc-provider/` を生成し直します（CLI の `--update`）。このサンプルが変えたファイルは上書きせずに残し、一覧で示します。
+- `npm run generate:fresh` は、手を入れていない生成コードを `.generated/oidc-provider/` に作ります（Git には入れない）。残したファイルに新しい版の変更を移すときに、見比べます。
+
+新しい CLI で必須のステップやエンドポイントが増えていると、`op-flow.json` に足りないものを示すエラーで止まるので、書き足します。
 
 認可サーバーは、メタデータを RFC 8414 の `/.well-known/oauth-authorization-server` と、OpenID Connect Discovery の `/.well-known/openid-configuration` の両方で、同じ文書として返します。
-前者は、CLI 0.20.0 で足された機能 `oauth-authorization-server-metadata`（既定で有効。[maronn-openid-connect#309](https://github.com/maronnjapan/maronn-openid-connect/pull/309)）が生成したエンドポイントです。
+前者は、機能 `oauth-authorization-server-metadata`（[maronn-openid-connect#309](https://github.com/maronnjapan/maronn-openid-connect/pull/309)）が生成したエンドポイントです。
 
 ## セットアップ
 

@@ -9,7 +9,7 @@ import {
   consumeAuthorizationCode,
   buildValidatedAuthorizationCodeRequest,
   type ValidatedAuthorizationCodeRequest,
-} from '@maronn-openid-connect/core';
+} from '../../../core/index.js';
 import { step } from '../../step.js';
 import type { ProviderDependencies } from '../../../dependencies.js';
 

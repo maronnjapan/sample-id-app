@@ -10,11 +10,11 @@
  * file only turns its outcome into HTTP.
  */
 import { Hono } from 'hono';
-import { buildTransactionPath } from '@maronn-openid-connect/core';
+import { buildTransactionPath } from '../../core/index.js';
 import { respondToClient } from '../../pages/authorization-response.js';
 import { renderAuthorizationErrorPage } from '../../pages/errors.js';
 import { redirectWithCookies } from '../../pages/respond.js';
-import { dependenciesOf, edgeOf } from '../handler.js';
+import { dependenciesOf } from '../handler.js';
 import type { AuthorizationOutcome } from './outcome.js';
 import { processAuthorizationRequest } from './pipeline.js';
 
@@ -41,7 +41,7 @@ function screenUrl(c: any, path: '/login' | '/consent', transactionId: string): 
  *
  * 結果の種類（`outcome.kind`）ごとに、次のように応答する。
  * - `bad_request`: 400 の JSON で OAuth のエラーレスポンスを返す。
- * - `authorization_response`: 認可レスポンスでクライアントに応答する（302 のリダイレクトか、`form_post` のフォーム）。
+ * - `authorization_response`: 認可レスポンスでクライアントに応答する（302 のリダイレクトか、`form_post` のフォーム）。結果に Cookie があれば付ける。
  * - `login` と `consent`: 結果に入っているトランザクションの Cookie を付けて、ログイン画面か同意画面へ 302 でリダイレクトする。
  * - `error`: `Accept` ヘッダーが `application/json` を含めば 400 の JSON で、そうでなければ OP のエラー画面（400 の HTML）で応答する。
  * - それ以外（`server_error`）: 500 の JSON で `server_error` を返す。
@@ -54,7 +54,8 @@ function respond(c: any, outcome: AuthorizationOutcome): Response {
   }
   if (outcome.kind === 'authorization_response') {
     // 認可コードかリダイレクトできるエラーを、リクエストが求めたレスポンスモードでクライアントへ返す。
-    return respondToClient(c, outcome.response);
+    // 機能が成功の認可レスポンスに足した Cookie（Session Management のブラウザ状態など）も付ける。
+    return respondToClient(c, outcome.response, outcome.cookies);
   }
   if (outcome.kind === 'login') {
     return redirectWithCookies(screenUrl(c, '/login', outcome.transactionId), outcome.cookies);
@@ -77,7 +78,7 @@ function respond(c: any, outcome: AuthorizationOutcome): Response {
 
 /** 認可リクエストを処理し、結果を HTTP レスポンスにして返す。 */
 async function handleAuthorizationRequest(c: any): Promise<Response> {
-  return respond(c, await processAuthorizationRequest(dependenciesOf(c), c.req.raw, edgeOf(c)));
+  return respond(c, await processAuthorizationRequest(dependenciesOf(c), c.req.raw));
 }
 
 // OIDC Core 1.0 Section 3.1.2.1: Authorization Endpoint must support both GET and POST.

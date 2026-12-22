@@ -2,7 +2,7 @@ import {
   completeAuthTransaction,
   createAuthorizationCode,
   type AuthTransaction,
-} from '@maronn-openid-connect/core';
+} from '../../../core/index.js';
 import { confirmationRecordOf } from '../../../token-binding.js';
 import type { AuthSessionInfo } from '../../../store.js';
 import { resolveGrantableScopes } from '../../../scopes.js';

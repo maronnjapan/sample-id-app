@@ -34,7 +34,7 @@ import type {
   SigningKey,
   TokenClientResolver,
   UserClaimsResolver,
-} from '@maronn-openid-connect/core';
+} from './core/index.js';
 import type { ProviderConfig } from './config.js';
 import type { GrantAwareConsentResolver } from './resolvers.js';
 import type { ProviderSessionResolver } from './session.js';

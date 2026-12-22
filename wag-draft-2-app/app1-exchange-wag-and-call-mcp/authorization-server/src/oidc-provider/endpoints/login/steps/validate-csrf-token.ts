@@ -1,4 +1,4 @@
-import { validateCsrfToken, type AuthTransaction } from '@maronn-openid-connect/core';
+import { validateCsrfToken, type AuthTransaction } from '../../../core/index.js';
 import { type LoginError, transactionErrorOutcome } from '../screen.js';
 import { step } from '../../step.js';
 

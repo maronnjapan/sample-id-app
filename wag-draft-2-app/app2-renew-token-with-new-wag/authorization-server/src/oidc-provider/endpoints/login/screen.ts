@@ -3,7 +3,7 @@
  * login steps report to page.tsx.
  */
 
-import { AuthTransactionError } from '@maronn-openid-connect/core';
+import { AuthTransactionError } from '../../core/index.js';
 import type { ClientDisplay } from '../../client-display.js';
 import type { FormPostOrigin, TransactionReference } from '../../cookies.js';
 import type { LoginMethodDisplay } from './login-method.js';
